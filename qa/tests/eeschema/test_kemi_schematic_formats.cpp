@@ -305,11 +305,12 @@ BOOST_AUTO_TEST_CASE( RejectedChildCannotBeSavedOrAutosaved )
 
     root->GetScreen()->SetContentModified( true );
     child->GetScreen()->SetContentModified( true );
+    const std::string rootBefore = readBytes( rootPath );
     std::vector<HISTORY_FILE_DATA> data;
     schematic->SaveToHistory( settings.Prj().GetProjectPath(), data );
-    BOOST_REQUIRE_EQUAL( data.size(), 1 );
-    BOOST_CHECK_EQUAL( wxFileName( data.front().relativePath ).GetFullName(), "root.kemi_sch" );
-    BOOST_CHECK( data.front().content.find( "(kemi_sch" ) == 0 );
+    // Recovery must never offer a partial hierarchy containing an unreadable child.
+    BOOST_CHECK( data.empty() );
+    BOOST_CHECK_EQUAL( readBytes( rootPath ), rootBefore );
     BOOST_CHECK_EQUAL( readBytes( childPath ), rejected );
 }
 
@@ -1329,17 +1330,22 @@ BOOST_AUTO_TEST_CASE( BufferedSaveRejectsRemovedSourceDirectory )
 
 
 #ifdef __WXMSW__
-BOOST_AUTO_TEST_CASE( WindowsDirectoryConflictIgnoresCase )
+BOOST_AUTO_TEST_CASE( WindowsNativeMemberShadowsOfficialCaseInsensitively )
 {
     const wxString dir = directory.CreateChildDirStr( "case.kicad_symdir" );
     const wxString nativePath = wxFileName( dir, "Foo.kemi_sym" ).GetFullPath();
     const wxString legacyPath = wxFileName( dir, "foo.kicad_sym" ).GetFullPath();
     createLibrary( nativePath, "Native" );
     createLibrary( legacyPath, "Legacy" );
+    const std::string legacyBefore = KI_TEST::LoadStringData( legacyPath );
     SCH_IO_KICAD_SEXPR io;
-    BOOST_CHECK_THROW( io.LoadSymbol( dir, "Native" ), IO_ERROR );
-    BOOST_CHECK_THROW( io.LoadSymbol( dir, "Legacy" ), IO_ERROR );
-    BOOST_CHECK_THROW( io.SaveLibrary( dir ), IO_ERROR );
+    BOOST_REQUIRE( io.LoadSymbol( dir, "Native" ) );
+    BOOST_CHECK( !io.LoadSymbol( dir, "Legacy" ) );
+    BOOST_CHECK_NO_THROW( io.SaveLibrary( dir ) );
+    BOOST_CHECK_EQUAL( KI_TEST::LoadStringData( legacyPath ), legacyBefore );
+    SCH_IO_KICAD_SEXPR reopened;
+    BOOST_REQUIRE( reopened.LoadSymbol( dir, "Native" ) );
+    BOOST_CHECK( !reopened.LoadSymbol( dir, "Legacy" ) );
 }
 #endif
 

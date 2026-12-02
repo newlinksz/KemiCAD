@@ -25,8 +25,8 @@
 #include <drc/drc_rule_parser.h>
 #include <footprint.h>
 #include <import_design_rules.h>
+#include <json_common.h>
 #include <kemi_format_profile.h>
-#include <nlohmann/json.hpp>
 #include <pcb_io/kicad_sexpr/pcb_io_kicad_sexpr.h>
 #include <pcb_io/pcb_io_mgr.h>
 #include <project.h>

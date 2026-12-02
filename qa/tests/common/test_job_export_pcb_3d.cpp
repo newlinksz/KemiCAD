@@ -34,7 +34,7 @@ namespace fs = std::filesystem;
 
 
 /**
- * The 3D model export job settings must survive a real save/load cycle through a .kicad_jobset
+ * The 3D model export job settings must survive a real save/load cycle through a .kemi_jobset
  * on disk.  An unmapped field is invisible in memory: the dialog reads it back from the still
  * live job object and only a reload exposes the loss.
  *
@@ -52,8 +52,12 @@ public:
         fs::path source = fs::path( KI_TEST::GetTestDataRootDir() ) / "pcbnew" / "issue25107"
                           / "issue25107.kicad_jobset";
 
-        m_jobsetPath = m_tempDir / "issue25107.kicad_jobset";
-        fs::copy_file( source, m_jobsetPath );
+        const fs::path official = m_tempDir / "issue25107.kicad_jobset";
+        fs::copy_file( source, official );
+        m_jobsetPath = m_tempDir / "issue25107.kemi_jobset";
+        JOBSET imported( wxString( official.wstring() ) );
+        BOOST_REQUIRE( imported.LoadFromFile() );
+        BOOST_REQUIRE( imported.SaveCopyToFile( wxString( m_jobsetPath.wstring() ) ) );
     }
 
     ~JOB_EXPORT_PCB_3D_TEST_FIXTURE()

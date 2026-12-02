@@ -69,6 +69,8 @@
 
 #include <widgets/kistatusbar.h>
 #include <widgets/wx_splash.h>
+#include <build_version.h>
+#include <wx/msgdlg.h>
 
 #ifdef _MSC_VER
 #include <winrt/base.h>

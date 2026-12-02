@@ -27,6 +27,8 @@
 #include <cmath>
 #include <functional>
 #include <set>
+#include <map>
+#include <cstdio>
 
 #include <board.h>
 #include <pcb_track.h>
@@ -224,10 +226,25 @@ void PCB_IO_PADS_BINARY::loadBoardSetup()
 
     m_converter->SetOrigin( origin.x, origin.y );
 
+    m_promotedLevel0OutlineIdx = m_converter->FindPromotedLevel0OutlineIndex(
+            m_parser->GetBoardOutlines(), m_parser->GetGraphicLines(), m_parser->GetParts(),
+            m_parser->GetCopperShapes(), m_parser->GetPours(), m_parser->GetRoutes() );
+
     // Fall back to the board-outline center only when there is no DFT origin; the DFT origin
     // gives exact coordinates and overriding it would shift all parts.
     if( origin.x == 0.0 && origin.y == 0.0 )
-        m_converter->SetOriginFromOutlines( m_parser->GetBoardOutlines() );
+    {
+        if( !m_parser->GetBoardOutlines().empty() )
+        {
+            m_converter->SetOriginFromOutlines( m_parser->GetBoardOutlines() );
+        }
+        else if( m_promotedLevel0OutlineIdx.has_value() )
+        {
+            const PADS_IO::GRAPHIC_LINE& promoted = m_parser->GetGraphicLines()[*m_promotedLevel0OutlineIdx];
+            PADS_IO::POLYLINE            asOutline{ promoted.layer, promoted.width, promoted.closed, promoted.points };
+            m_converter->SetOriginFromOutlines( { asOutline } );
+        }
+    }
 }
 
 
@@ -844,6 +861,26 @@ void PCB_IO_PADS_BINARY::loadBoardOutline()
         if( pts.size() < 2 )
             continue;
 
+        if( pts.size() == 2 && pts.front().is_arc && pts.front().arc.delta_angle == 360.0 )
+        {
+            const PADS_IO::ARC& circle = pts.front().arc;
+
+            if( circle.radius > 0.0 )
+            {
+                PCB_SHAPE* shape = new PCB_SHAPE( m_loadBoard );
+                VECTOR2I   center = scalePoint( circle.cx, circle.cy );
+                int        radius = std::max( scaleSize( circle.radius ), m_minObjectSize );
+                shape->SetShape( SHAPE_T::CIRCLE );
+                shape->SetCenter( center );
+                shape->SetEnd( VECTOR2I( center.x + radius, center.y ) );
+                shape->SetWidth( scaleSize( polyline.width ) );
+                shape->SetLayer( Edge_Cuts );
+                m_loadBoard->Add( shape );
+            }
+
+            continue;
+        }
+
         for( size_t i = 0; i < pts.size() - 1; ++i )
         {
             const PADS_IO::ARC_POINT& p1 = pts[i];
@@ -903,9 +940,82 @@ void PCB_IO_PADS_BINARY::loadBoardOutline()
 
 void PCB_IO_PADS_BINARY::loadGraphicLines()
 {
-    for( const PADS_IO::GRAPHIC_LINE& graphic : m_parser->GetGraphicLines() )
+    // KemiCAD 0009: per raw PADS level -> KiCad layer, printed once at the end for the import log.
+    std::map<std::pair<int, int>, int> rawLayerCounts;
+    const std::vector<PADS_IO::GRAPHIC_LINE>& graphicLines = m_parser->GetGraphicLines();
+
+    for( size_t graphicIdx = 0; graphicIdx < graphicLines.size(); ++graphicIdx )
     {
-        PCB_LAYER_ID layer = getMappedLayer( graphic.layer );
+        const PADS_IO::GRAPHIC_LINE& graphic = graphicLines[graphicIdx];
+        PCB_LAYER_ID                 layer = UNDEFINED_LAYER;
+
+        if( graphic.layer == PADS_LAYER_MAPPER::LAYER_PAD_STACK_INNER )
+        {
+            // A 2D line on level 0 is a PADS "All Layers" drawing, not inner copper (level 0 only
+            // means "inner layers" inside pad stacks). In a panel these are the extra board copies
+            // and the tooling rails. A closed shape with the size of a board outline is a board copy
+            // and goes to Edge.Cuts; when no BOARD outline exists, a unique enclosing closed polygon
+            // is promoted to Edge.Cuts; other shapes go to Dwgs.User, because abutting rails would
+            // make Edge.Cuts self-intersecting.
+            double minX = 1e300, minY = 1e300, maxX = -1e300, maxY = -1e300;
+
+            for( const PADS_IO::ARC_POINT& pt : graphic.points )
+            {
+                minX = std::min( minX, pt.x );
+                minY = std::min( minY, pt.y );
+                maxX = std::max( maxX, pt.x );
+                maxY = std::max( maxY, pt.y );
+            }
+
+            const bool promotedSingleOutline =
+                    ( m_promotedLevel0OutlineIdx.has_value() && *m_promotedLevel0OutlineIdx == graphicIdx );
+            bool boardCopy = false;
+
+            if( !promotedSingleOutline && graphic.closed )
+            {
+                for( const PADS_IO::POLYLINE& outline : m_parser->GetBoardOutlines() )
+                {
+                    if( outline.points.size() < 3 )
+                        continue;
+
+                    double oMinX = 1e300, oMinY = 1e300, oMaxX = -1e300, oMaxY = -1e300;
+
+                    for( const PADS_IO::ARC_POINT& pt : outline.points )
+                    {
+                        oMinX = std::min( oMinX, pt.x );
+                        oMinY = std::min( oMinY, pt.y );
+                        oMaxX = std::max( oMaxX, pt.x );
+                        oMaxY = std::max( oMaxY, pt.y );
+                    }
+
+                    double w = oMaxX - oMinX, h = oMaxY - oMinY;
+
+                    if( w > 0 && h > 0 && std::abs( ( maxX - minX ) - w ) <= w * 1e-3
+                        && std::abs( ( maxY - minY ) - h ) <= h * 1e-3 )
+                    {
+                        boardCopy = true;
+                        break;
+                    }
+                }
+            }
+
+            layer = ( promotedSingleOutline || boardCopy ) ? Edge_Cuts : Dwgs_User;
+
+            fprintf( stderr,
+                     "PADS layer map: 2D line %s raw level 0 (All Layers), %s, %zu points, "
+                     "raw bbox (%lld,%lld)-(%lld,%lld), %s -> %s\n",
+                     graphic.name.c_str(), graphic.closed ? "closed" : "open", graphic.points.size(),
+                     std::llround( minX ), std::llround( minY ), std::llround( maxX ), std::llround( maxY ),
+                     promotedSingleOutline ? "promoted unique enclosing board outline"
+                                           : ( boardCopy ? "board-outline copy (panel)" : "tooling rail / helper" ),
+                     TO_UTF8( LayerName( layer ) ) );
+        }
+        else
+        {
+            layer = getMappedLayer( graphic.layer );
+        }
+
+        rawLayerCounts[{ graphic.layer, static_cast<int>( layer ) }]++;
 
         if( layer == UNDEFINED_LAYER )
             continue;
@@ -954,6 +1064,15 @@ void PCB_IO_PADS_BINARY::loadGraphicLines()
             shape->SetLayer( layer );
             m_loadBoard->Add( shape );
         }
+    }
+
+    for( const auto& [key, count] : rawLayerCounts )
+    {
+        fprintf( stderr, "PADS layer map: 2D lines raw level %d -> %s: %d\n", key.first,
+                 key.second == UNDEFINED_LAYER
+                         ? "(skipped)"
+                         : TO_UTF8( LayerName( static_cast<PCB_LAYER_ID>( key.second ) ) ),
+                 count );
     }
 }
 
@@ -1168,23 +1287,22 @@ void PCB_IO_PADS_BINARY::loadCopperShapes()
 
         outline.SetClosed( true );
 
-        if( !IsCopperLayer( layer ) )
+        // A LINES/COPPER shape is already explicit copper, unlike a POUROUT fill recipe.
+        // Keeping it as a connected graphic preserves its geometry and solid pad contact;
+        // converting it to a zone lets later refill trim it with invented zone defaults.
+        PCB_SHAPE* shape = new PCB_SHAPE( m_loadBoard, SHAPE_T::POLY );
+        shape->SetLayer( layer );
+        shape->SetFilled( true );
+        shape->SetStroke( STROKE_PARAMS( scaleSize( copper.width ), LINE_STYLE::SOLID ) );
+        shape->SetPolyShape( SHAPE_POLY_SET( outline ) );
+
+        if( IsCopperLayer( layer ) && !copper.net_name.empty() )
         {
-            PCB_SHAPE* shape = new PCB_SHAPE( m_loadBoard, SHAPE_T::POLY );
-            shape->SetLayer( layer );
-            shape->SetFilled( true );
-            shape->SetPolyShape( SHAPE_POLY_SET( outline ) );
-            m_loadBoard->Add( shape );
-            continue;
+            if( NETINFO_ITEM* net = m_loadBoard->FindNet( PADS_COMMON::ConvertInvertedNetName( copper.net_name ) ) )
+                shape->SetNet( net );
         }
 
-        ZONE* zone = new ZONE( m_loadBoard );
-        zone->SetLayer( layer );
-        zone->SetIsRuleArea( false );
-        zone->Outline()->AddOutline( outline );
-        zone->SetBorderDisplayStyle( ZONE_BORDER_DISPLAY_STYLE::DIAGONAL_EDGE, ZONE::GetDefaultHatchPitch(), true );
-
-        m_loadBoard->Add( zone );
+        m_loadBoard->Add( shape );
     }
 }
 
@@ -1278,5 +1396,6 @@ void PCB_IO_PADS_BINARY::clearLoadingState()
     m_parser = nullptr;
     m_converter.reset();
     m_pinToNetMap.clear();
+    m_promotedLevel0OutlineIdx.reset();
     m_partFootprints.clear();
 }

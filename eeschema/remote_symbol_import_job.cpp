@@ -33,15 +33,68 @@
 #include <sch_edit_frame.h>
 #include <sch_io/sch_io.h>
 #include <sch_io/sch_io_mgr.h>
+#include <sch_io/kicad_sexpr/sch_io_kicad_sexpr_lib_cache.h>
 #include <settings/settings_manager.h>
 #include <string_view>
 #include <kemi_format_profile.h>
 
 #include <wx/intl.h>
+#include <wx/filefn.h>
+#include <wx/scopeguard.h>
 
 
 namespace
 {
+bool writeNativeSymbolLibrary( const wxFileName& aOutput, const std::vector<uint8_t>& aPayload,
+                               const wxString& aSymbolName, const wxString& aNickname,
+                               const std::vector<LIB_ID>& aFootprintLinks, wxString& aError )
+{
+    const wxString temporary = wxFileName::CreateTempFileName( wxS( "remote_symbol_import" ) );
+
+    if( temporary.IsEmpty() )
+    {
+        aError = _( "Unable to create a temporary file for the symbol payload." );
+        return false;
+    }
+
+    wxON_BLOCK_EXIT1( wxRemoveFile, temporary );
+
+    if( !WriteRemoteBinaryFile( wxFileName( temporary ), aPayload, aError ) )
+        return false;
+
+    try
+    {
+        SCH_IO_KICAD_SEXPR_LIB_CACHE cache( temporary );
+        cache.Load();
+        const auto& symbols = cache.GetSymbolMap();
+        auto selected = symbols.find( aSymbolName );
+
+        if( selected == symbols.end() )
+        {
+            aError = _( "Symbol payload did not include the expected symbol." );
+            return false;
+        }
+
+        LIB_ID id;
+        id.SetLibNickname( aNickname );
+        id.SetLibItemName( aSymbolName );
+        selected->second->SetLibId( id );
+        ApplyFootprintLinks( *selected->second, aFootprintLinks );
+
+        // Serialize the complete parsed library so unrelated members and inheritance survive.
+        cache.SetFileName( aOutput.GetFullPath() );
+        cache.SetModified( true );
+        cache.Save( KEMI_FORMAT::FLAVOR::KEMI );
+    }
+    catch( const IO_ERROR& error )
+    {
+        aError = wxString::Format( _( "Unable to save the downloaded symbol: %s" ), error.What() );
+        return false;
+    }
+
+    return true;
+}
+
 bool validateSymbolPayload( const std::vector<uint8_t>& aPayload, const wxString& aExpectedSymbolName,
                             wxString& aError )
 {
@@ -260,7 +313,7 @@ bool REMOTE_SYMBOL_IMPORT_JOB::Import( const REMOTE_PROVIDER_METADATA& aProvider
         const wxString nickname = prefix + wxS( "_" ) + libraryName;
 
         wxFileName outFile( symbolDir );
-        outFile.SetFullName( nickname + wxS( ".kicad_sym" ) );
+        outFile.SetFullName( nickname + wxS( ".kemi_sym" ) );
 
         if( strictLibraryTables && symbolName.IsEmpty() )
         {
@@ -306,34 +359,9 @@ bool REMOTE_SYMBOL_IMPORT_JOB::Import( const REMOTE_PROVIDER_METADATA& aProvider
         }
         else
         {
-            // Headless: write the raw payload to disk so the SCH plugin's library cache
-            // has an existing file to load, then re-save through the plugin to replace
-            // the symbol entry with the mutated (link-applied) copy. When there are no
-            // links to apply, the raw payload on disk is already correct and we skip
-            // the second save.
-            if( !WriteRemoteBinaryFile( outFile, fetched.payload, aError ) )
+            if( !writeNativeSymbolLibrary( outFile, fetched.payload, symbolName, nickname,
+                                           footprintLinks, aError ) )
                 return false;
-
-            if( !footprintLinks.empty() )
-            {
-                try
-                {
-                    IO_RELEASER<SCH_IO> plugin( SCH_IO_MGR::FindPlugin( SCH_IO_MGR::SCH_KICAD ) );
-
-                    if( !plugin )
-                    {
-                        aError = _( "Unable to access the KemiCAD symbol plugin." );
-                        return false;
-                    }
-
-                    plugin->SaveSymbol( outFile.GetFullPath(), std::move( loaded ) );
-                }
-                catch( const IO_ERROR& e )
-                {
-                    aError = wxString::Format( _( "Unable to save the downloaded symbol: %s" ), e.What() );
-                    return false;
-                }
-            }
         }
 
         importedSymbol = loaded != nullptr;

@@ -364,6 +364,9 @@ BOOST_FIXTURE_TEST_CASE( DRCUnconnectedItemsExclusionsSaveLoad, DRC_EXCLUSION_RE
         saveBoardAndProjectToTempFiles( boardNameStem, tempFileCleaner, tempBoardFullPath, tempProjectFullPath,
                                         tempBoardStemName );
 
+        // Continue editing the imported native project; the official source remains read-only.
+        reloadBoardAndVerifyExclusions( tempBoardStemName, expectedInitialExclusions );
+
         createAndVerifyInitialExclusionMarkers();
 
         const int additionalExclusions = 5;

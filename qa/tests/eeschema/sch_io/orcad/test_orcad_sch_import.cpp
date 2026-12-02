@@ -7104,4 +7104,370 @@ BOOST_AUTO_TEST_CASE( MakePageFileNameUsesSanitizedTitle )
                        wxString( "02-POWER.kemi_sch" ) );
 }
 
+
+BOOST_AUTO_TEST_CASE( HiddenTitleBlockNotDrawnWhenDisabledAndUnprinted )
+{
+    auto makeDesign = []( bool aDisplayed, bool aPrinted )
+    {
+        ORCAD_DESIGN design;
+        design.library.versionMajor = 3;
+        design.library.versionMinor = 2;
+        design.library.schematicName = "SCHEMATIC1";
+
+        ORCAD_SYMBOL_DEF tbSym;
+        tbSym.name = "TitleBlock0";
+        tbSym.bbox = ORCAD_BBOX{ 0, 0, 100, 40 };
+        ORCAD_PRIMITIVE rect;
+        rect.kind = ORCAD_PRIM_KIND::RECTANGLE;
+        rect.x1 = 0;
+        rect.y1 = 0;
+        rect.x2 = 100;
+        rect.y2 = 40;
+        tbSym.primitives.push_back( rect );
+        design.symbols[tbSym.name] = std::move( tbSym );
+
+        ORCAD_RAW_PAGE page;
+        page.name = "PAGE1";
+        page.settings.width = 11000;
+        page.settings.height = 8500;
+        page.settings.titleblockDisplayed = aDisplayed;
+        page.settings.titleblockPrinted = aPrinted;
+
+        ORCAD_GRAPHIC_INST tb;
+        tb.typeId = ORCAD_ST_TITLEBLOCK;
+        tb.name = "TitleBlock0";
+        tb.bbox = ORCAD_BBOX{ 100, 100, 100, 40 };
+        tb.props["Title"] = "STALE_TITLE";
+        ORCAD_DISPLAY_PROP dp;
+        dp.name = "Title";
+        dp.x = 10;
+        dp.y = 10;
+        dp.dispMode = 0x100;
+        tb.displayProps.push_back( dp );
+        page.titleBlocks.push_back( std::move( tb ) );
+
+        design.pages.push_back( std::move( page ) );
+        return design;
+    };
+
+    auto countTitleItems = [&]( bool aDisplayed, bool aPrinted ) -> std::pair<size_t, size_t>
+    {
+        ORCAD_DESIGN               design = makeDesign( aDisplayed, aPrinted );
+        SETTINGS_MANAGER           manager;
+        manager.LoadProject( "" );
+        std::unique_ptr<SCHEMATIC> schematic( new SCHEMATIC( &manager.Prj() ) );
+        SCH_SHEET* rootSheet = new SCH_SHEET( schematic.get() );
+        rootSheet->SetFileName( wxS( "test.kemi_sch" ) );
+        schematic->SetTopLevelSheets( { rootSheet } );
+        SCH_SCREEN* rootScreen = new SCH_SCREEN( schematic.get() );
+        rootScreen->SetFileName( wxS( "test.kemi_sch" ) );
+        rootSheet->SetScreen( rootScreen );
+        rootSheet->SyncUuidToScreen();
+
+        ORCAD_CONVERTER converter( design, schematic.get(), nullptr );
+        converter.Convert( rootSheet );
+
+        size_t texts = 0;
+        size_t shapes = 0;
+
+        for( const SCH_SHEET_PATH& path : schematic->BuildSheetListSortedByPageNumbers() )
+        {
+            for( SCH_ITEM* item : path.LastScreen()->Items() )
+            {
+                if( item->Type() == SCH_TEXT_T
+                    && static_cast<SCH_TEXT*>( item )->GetText() == wxS( "STALE_TITLE" ) )
+                    ++texts;
+                else if( item->Type() == SCH_SHAPE_T )
+                    ++shapes;
+            }
+        }
+
+        return { texts, shapes };
+    };
+
+    auto [hiddenTexts, hiddenShapes] = countTitleItems( false, false );
+    BOOST_CHECK_EQUAL( hiddenTexts, 0u );
+    BOOST_CHECK_EQUAL( hiddenShapes, 0u );
+
+    auto [shownTexts, shownShapes] = countTitleItems( true, true );
+    BOOST_CHECK_EQUAL( shownTexts, 1u );
+    BOOST_CHECK_GT( shownShapes, 0u );
+}
+
+
+BOOST_AUTO_TEST_CASE( PageLocalMultiAliasWireLabelsStayElectrical )
+{
+    ORCAD_DESIGN design;
+    design.library.versionMajor = 3;
+    design.library.versionMinor = 2;
+    design.library.schematicName = "SCHEMATIC1";
+
+    ORCAD_RAW_PAGE page;
+    page.name = "PAGE1";
+    page.settings.width = 11000;
+    page.settings.height = 8500;
+
+    constexpr uint32_t netId = 1001;
+    page.netAliases[netId] = { "HTX_C+", "TX_C+" };
+    page.netmap[netId] = "TX_C+";
+
+    // Island 1: only TX_C+ (non-occurrence alias)
+    ORCAD_WIRE w1;
+    w1.dbId = 2001;
+    w1.id = netId;
+    w1.x1 = 100;
+    w1.y1 = 100;
+    w1.x2 = 200;
+    w1.y2 = 100;
+    w1.aliases.push_back( { "TX_C+", 150, 100, 0, 0, 0 } );
+
+    // Island 2: bridge wire with both HTX_C+ and TX_C+
+    ORCAD_WIRE w2;
+    w2.dbId = 2002;
+    w2.id = netId;
+    w2.x1 = 100;
+    w2.y1 = 200;
+    w2.x2 = 300;
+    w2.y2 = 200;
+    w2.aliases.push_back( { "HTX_C+", 140, 200, 0, 0, 0 } );
+    w2.aliases.push_back( { "TX_C+", 240, 200, 0, 0, 0 } );
+
+    // Island 3: only HTX_C+ (occurrence alias)
+    ORCAD_WIRE w3;
+    w3.dbId = 2003;
+    w3.id = netId;
+    w3.x1 = 100;
+    w3.y1 = 300;
+    w3.x2 = 200;
+    w3.y2 = 300;
+    w3.aliases.push_back( { "HTX_C+", 150, 300, 0, 0, 0 } );
+
+    // Net 2: VCC power symbol logical name U_CC1 paired with non-power wire alias CC0A
+    constexpr uint32_t ccNetId = 1002;
+    page.netAliases[ccNetId] = { "U_CC1", "CC0A" };
+    page.netmap[ccNetId] = "U_CC1";
+
+    ORCAD_GRAPHIC_INST vccSym;
+    vccSym.name = "VCC";
+    vccSym.logicalName = "U_CC1";
+    vccSym.dbId = 4001;
+    vccSym.x = 100;
+    vccSym.y = 400;
+    vccSym.bbox = ORCAD_BBOX{ 90, 390, 110, 410 };
+    page.globals.push_back( std::move( vccSym ) );
+
+    ORCAD_WIRE w4;
+    w4.dbId = 2004;
+    w4.id = ccNetId;
+    w4.x1 = 100;
+    w4.y1 = 400;
+    w4.x2 = 250;
+    w4.y2 = 400;
+    w4.aliases.push_back( { "CC0A", 180, 400, 0, 0, 0 } );
+
+    // Net 3: competing power alias AGND on a GND net must still remain non-electrical text
+    constexpr uint32_t gndNetId = 1003;
+    page.netAliases[gndNetId] = { "GND", "AGND" };
+    page.netmap[gndNetId] = "GND";
+
+    ORCAD_GRAPHIC_INST gndSym;
+    gndSym.name = "GND";
+    gndSym.logicalName = "GND";
+    gndSym.dbId = 4002;
+    gndSym.x = 100;
+    gndSym.y = 500;
+    gndSym.bbox = ORCAD_BBOX{ 90, 490, 110, 510 };
+    page.globals.push_back( std::move( gndSym ) );
+
+    ORCAD_GRAPHIC_INST agndSym;
+    agndSym.name = "AGND";
+    agndSym.logicalName = "AGND";
+    agndSym.dbId = 4003;
+    agndSym.x = 400;
+    agndSym.y = 600;
+    agndSym.bbox = ORCAD_BBOX{ 390, 590, 410, 610 };
+    page.globals.push_back( std::move( agndSym ) );
+
+    ORCAD_WIRE w5;
+    w5.dbId = 2005;
+    w5.id = gndNetId;
+    w5.x1 = 100;
+    w5.y1 = 500;
+    w5.x2 = 250;
+    w5.y2 = 500;
+    w5.aliases.push_back( { "AGND", 180, 500, 0, 0, 0 } );
+
+    page.wires = { w1, w2, w3, w4, w5 };
+    design.pages.push_back( std::move( page ) );
+    design.occurrenceRoot.netNames[5001] = "HTX_C+";
+    design.occurrenceRoot.netNames[5002] = "U_CC1";
+
+    SETTINGS_MANAGER           manager;
+    manager.LoadProject( "" );
+    std::unique_ptr<SCHEMATIC> schematic( new SCHEMATIC( &manager.Prj() ) );
+    SCH_SHEET* rootSheet = new SCH_SHEET( schematic.get() );
+    rootSheet->SetFileName( wxS( "test.kemi_sch" ) );
+    schematic->SetTopLevelSheets( { rootSheet } );
+    SCH_SCREEN* rootScreen = new SCH_SCREEN( schematic.get() );
+    rootScreen->SetFileName( wxS( "test.kemi_sch" ) );
+    rootSheet->SetScreen( rootScreen );
+    rootSheet->SyncUuidToScreen();
+
+    ORCAD_CONVERTER converter( design, schematic.get(), nullptr );
+    converter.Convert( rootSheet );
+
+    size_t txLabels = 0;
+    size_t htxLabels = 0;
+    size_t ccLabels = 0;
+    size_t agndLabels = 0;
+    size_t wireTexts = 0;
+    size_t agndTexts = 0;
+
+    for( const SCH_SHEET_PATH& path : schematic->BuildSheetListSortedByPageNumbers() )
+    {
+        for( SCH_ITEM* item : path.LastScreen()->Items() )
+        {
+            if( item->Type() == SCH_LABEL_T )
+            {
+                wxString text = static_cast<SCH_LABEL*>( item )->GetText();
+
+                if( text == wxS( "TX_C+" ) )
+                    ++txLabels;
+                else if( text == wxS( "HTX_C+" ) )
+                    ++htxLabels;
+                else if( text == wxS( "CC0A" ) )
+                    ++ccLabels;
+                else if( text == wxS( "AGND" ) && item->GetPosition() == OrcadDbuToIu( 180, 500 ) )
+                    ++agndLabels;
+            }
+            else if( item->Type() == SCH_TEXT_T )
+            {
+                wxString text = static_cast<SCH_TEXT*>( item )->GetText();
+
+                if( text == wxS( "TX_C+" ) || text == wxS( "HTX_C+" ) || text == wxS( "CC0A" ) )
+                    ++wireTexts;
+                else if( text == wxS( "AGND" ) )
+                    ++agndTexts;
+            }
+        }
+    }
+
+    BOOST_CHECK_EQUAL( txLabels, 2u );
+    BOOST_CHECK_EQUAL( htxLabels, 2u );
+    BOOST_CHECK_EQUAL( ccLabels, 1u );
+    BOOST_CHECK_EQUAL( wireTexts, 0u );
+    BOOST_CHECK_EQUAL( agndLabels, 0u );
+    BOOST_CHECK_EQUAL( agndTexts, 1u );
+}
+
+
+BOOST_AUTO_TEST_CASE( VerticalDisplayPropsAnchorTopEdgeAcrossOrientations )
+{
+    ORCAD_DESIGN design;
+    design.library.versionMajor = 3;
+    design.library.versionMinor = 2;
+    design.library.schematicName = "SCHEMATIC1";
+    ORCAD_FONT font;
+    font.height = -10;
+    font.face = "Arial";
+    design.library.fonts.push_back( font );
+
+    ORCAD_SYMBOL_DEF rDef;
+    rDef.name = "R.Normal";
+    rDef.bbox = ORCAD_BBOX{ 0, 0, 20, 20 };
+    ORCAD_SYMBOL_PIN p1;
+    p1.name = "1";
+    p1.position = 0;
+    p1.startX = 0;
+    p1.startY = 10;
+    p1.hotptX = -10;
+    p1.hotptY = 10;
+    ORCAD_SYMBOL_PIN p2;
+    p2.name = "2";
+    p2.position = 1;
+    p2.startX = 20;
+    p2.startY = 10;
+    p2.hotptX = 30;
+    p2.hotptY = 10;
+    rDef.pins = { p1, p2 };
+    design.symbols[rDef.name] = std::move( rDef );
+
+    ORCAD_RAW_PAGE page;
+    page.name = "PAGE1";
+    page.settings.width = 20000;
+    page.settings.height = 10000;
+
+    for( int orient = 0; orient < 8; ++orient )
+    {
+        ORCAD_PLACED_INSTANCE inst;
+        inst.pkgName = "R.Normal";
+        inst.dbId = static_cast<uint32_t>( 3000 + orient );
+        inst.x = 200 + orient * 200;
+        inst.y = 400;
+        inst.rotation = orient & 3;
+        inst.mirror = ( orient & 4 ) != 0;
+        inst.reference = "R" + std::to_string( orient + 1 );
+        inst.value = "4.7K";
+
+        ORCAD_DISPLAY_PROP refDp;
+        refDp.name = "Part Reference";
+        refDp.x = 10;
+        refDp.y = -50;
+        refDp.rotation = 1;
+        refDp.fontIdx = 1;
+        refDp.dispMode = 0x100;
+
+        ORCAD_DISPLAY_PROP valDp;
+        valDp.name = "Value";
+        valDp.x = 10;
+        valDp.y = 20;
+        valDp.rotation = 3;
+        valDp.fontIdx = 1;
+        valDp.dispMode = 0x100;
+
+        inst.displayProps = { refDp, valDp };
+        page.instances.push_back( std::move( inst ) );
+    }
+
+    design.pages.push_back( std::move( page ) );
+
+    SETTINGS_MANAGER           manager;
+    manager.LoadProject( "" );
+    std::unique_ptr<SCHEMATIC> schematic( new SCHEMATIC( &manager.Prj() ) );
+    SCH_SHEET* rootSheet = new SCH_SHEET( schematic.get() );
+    rootSheet->SetFileName( wxS( "test.kemi_sch" ) );
+    schematic->SetTopLevelSheets( { rootSheet } );
+    SCH_SCREEN* rootScreen = new SCH_SCREEN( schematic.get() );
+    rootScreen->SetFileName( wxS( "test.kemi_sch" ) );
+    rootSheet->SetScreen( rootScreen );
+    rootSheet->SyncUuidToScreen();
+
+    ORCAD_CONVERTER converter( design, schematic.get(), nullptr );
+    converter.Convert( rootSheet );
+
+    size_t checked = 0;
+
+    for( const SCH_SHEET_PATH& path : schematic->BuildSheetListSortedByPageNumbers() )
+    {
+        for( SCH_ITEM* item : path.LastScreen()->Items().OfType( SCH_SYMBOL_T ) )
+        {
+            SCH_SYMBOL* symbol = static_cast<SCH_SYMBOL*>( item );
+
+            for( FIELD_T fieldId : { FIELD_T::REFERENCE, FIELD_T::VALUE } )
+            {
+                SCH_FIELD* field = symbol->GetField( fieldId );
+                BOOST_REQUIRE( field );
+                BOOST_CHECK( field->GetDrawRotation().IsVertical() );
+                BOX2I box = field->GetBoundingBox();
+                // Top-left OrCAD anchor: rendered vertical text extends DOWN (+Y) and RIGHT (+X).
+                BOOST_CHECK_GT( box.Centre().y, field->GetPosition().y );
+                BOOST_CHECK_GT( box.Centre().x, field->GetPosition().x );
+                ++checked;
+            }
+        }
+    }
+
+    BOOST_CHECK_EQUAL( checked, 16u );
+}
+
 BOOST_AUTO_TEST_SUITE_END()

@@ -88,6 +88,318 @@ bool PADS_PCB_CONVERTER::SetOriginFromOutlines( const std::vector<PADS_IO::POLYL
 }
 
 
+std::optional<size_t> PADS_PCB_CONVERTER::FindPromotedLevel0OutlineIndex(
+        const std::vector<PADS_IO::POLYLINE>&     aBoardOutlines,
+        const std::vector<PADS_IO::GRAPHIC_LINE>& aGraphicLines,
+        const std::vector<PADS_IO::PART>&         aParts,
+        const std::vector<PADS_IO::COPPER_SHAPE>& aCopperShapes,
+        const std::vector<PADS_IO::POUR>&         aPours,
+        const std::vector<PADS_IO::ROUTE>&        aRoutes ) const
+{
+    if( !aBoardOutlines.empty() || aGraphicLines.empty() || m_scaleFactor <= 0.0 )
+        return std::nullopt;
+
+    const double mmInFileUnits = PADS_UNIT_CONVERTER::MM_TO_NM / m_scaleFactor;
+    const double minSpan = 2.0 * mmInFileUnits;
+    const double margin = 2.0 * mmInFileUnits;
+    const double marginSq = margin * margin;
+    const double eps = 1e-4 * mmInFileUnits;
+
+    auto isFullCircle = []( const PADS_IO::GRAPHIC_LINE& aGraphic ) -> bool
+    {
+        return aGraphic.points.size() == 1 && aGraphic.points[0].is_arc
+               && std::abs( aGraphic.points[0].arc.delta_angle ) >= 359.0;
+    };
+
+    struct Level0Candidate
+    {
+        size_t                      index = 0;
+        std::vector<PADS_IO::POINT> poly;
+        double                      minX = 0.0;
+        double                      minY = 0.0;
+        double                      maxX = 0.0;
+        double                      maxY = 0.0;
+    };
+
+    std::vector<Level0Candidate> candidates;
+
+    for( size_t idx = 0; idx < aGraphicLines.size(); ++idx )
+    {
+        const PADS_IO::GRAPHIC_LINE& graphic = aGraphicLines[idx];
+
+        if( graphic.layer != PADS_LAYER_MAPPER::LAYER_PAD_STACK_INNER || !graphic.closed || isFullCircle( graphic )
+            || graphic.points.size() < 3 )
+        {
+            continue;
+        }
+
+        std::vector<PADS_IO::POINT> distinct;
+
+        for( const PADS_IO::ARC_POINT& pt : graphic.points )
+        {
+            bool dup = false;
+
+            for( const PADS_IO::POINT& seen : distinct )
+            {
+                if( std::abs( pt.x - seen.x ) <= eps && std::abs( pt.y - seen.y ) <= eps )
+                {
+                    dup = true;
+                    break;
+                }
+            }
+
+            if( !dup )
+                distinct.push_back( { pt.x, pt.y } );
+        }
+
+        if( distinct.size() < 3 )
+            continue;
+
+        std::vector<PADS_IO::ARC_POINT> rawPts = graphic.points;
+
+        if( std::abs( rawPts.back().x - rawPts.front().x ) > eps
+            || std::abs( rawPts.back().y - rawPts.front().y ) > eps )
+        {
+            rawPts.push_back( rawPts.front() );
+        }
+
+        Level0Candidate cand;
+        cand.index = idx;
+        cand.poly.push_back( { rawPts[0].x, rawPts[0].y } );
+
+        for( size_t i = 1; i < rawPts.size(); ++i )
+        {
+            const PADS_IO::ARC_POINT& prev = rawPts[i - 1];
+            const PADS_IO::ARC_POINT& curr = rawPts[i];
+
+            if( std::abs( prev.x - curr.x ) <= eps && std::abs( prev.y - curr.y ) <= eps )
+                continue;
+
+            if( curr.is_arc && curr.arc.radius > 0.0 )
+            {
+                constexpr int ARC_STEPS = 16;
+                double        startRad = std::atan2( prev.y - curr.arc.cy, prev.x - curr.arc.cx );
+                double        deltaRad = curr.arc.delta_angle * M_PI / 180.0;
+
+                for( int step = 1; step < ARC_STEPS; ++step )
+                {
+                    double ang = startRad + deltaRad * step / ARC_STEPS;
+                    cand.poly.push_back(
+                            { curr.arc.cx + curr.arc.radius * std::cos( ang ),
+                              curr.arc.cy + curr.arc.radius * std::sin( ang ) } );
+                }
+            }
+
+            cand.poly.push_back( { curr.x, curr.y } );
+        }
+
+        if( cand.poly.size() < 4 )
+            continue;
+
+        cand.minX = std::numeric_limits<double>::max();
+        cand.minY = std::numeric_limits<double>::max();
+        cand.maxX = std::numeric_limits<double>::lowest();
+        cand.maxY = std::numeric_limits<double>::lowest();
+
+        for( const PADS_IO::POINT& pt : cand.poly )
+        {
+            cand.minX = std::min( cand.minX, pt.x );
+            cand.minY = std::min( cand.minY, pt.y );
+            cand.maxX = std::max( cand.maxX, pt.x );
+            cand.maxY = std::max( cand.maxY, pt.y );
+        }
+
+        if( ( cand.maxX - cand.minX ) < minSpan || ( cand.maxY - cand.minY ) < minSpan )
+            continue;
+
+        candidates.push_back( std::move( cand ) );
+    }
+
+    if( candidates.empty() )
+        return std::nullopt;
+
+    (void) aPours; // PADS pour outlines may extend past the board edge and clip at flood time.
+
+    std::vector<PADS_IO::POINT> partPts;
+    partPts.reserve( aParts.size() );
+
+    for( const PADS_IO::PART& part : aParts )
+        partPts.push_back( part.location );
+
+    std::vector<PADS_IO::POINT> copperRoutePts;
+
+    for( const PADS_IO::COPPER_SHAPE& copper : aCopperShapes )
+    {
+        if( copper.layer == PADS_LAYER_MAPPER::LAYER_PAD_STACK_INNER || copper.is_cutout )
+            continue;
+
+        for( const PADS_IO::ARC_POINT& pt : copper.outline )
+            copperRoutePts.push_back( { pt.x, pt.y } );
+    }
+
+    for( const PADS_IO::ROUTE& route : aRoutes )
+    {
+        for( const PADS_IO::TRACK& track : route.tracks )
+        {
+            if( track.layer == PADS_LAYER_MAPPER::LAYER_PAD_STACK_INNER )
+                continue;
+
+            for( const PADS_IO::ARC_POINT& pt : track.points )
+                copperRoutePts.push_back( { pt.x, pt.y } );
+        }
+
+        for( const PADS_IO::VIA& via : route.vias )
+            copperRoutePts.push_back( via.location );
+    }
+
+    auto pointInsideOrNear = [&]( const PADS_IO::POINT& aPt, const std::vector<PADS_IO::POINT>& aPoly ) -> bool
+    {
+        bool inside = false;
+
+        for( size_t i = 0; i + 1 < aPoly.size(); ++i )
+        {
+            const PADS_IO::POINT& p1 = aPoly[i];
+            const PADS_IO::POINT& p2 = aPoly[i + 1];
+
+            if( ( ( p1.y > aPt.y ) != ( p2.y > aPt.y ) )
+                && ( aPt.x < p1.x + ( aPt.y - p1.y ) * ( p2.x - p1.x ) / ( p2.y - p1.y ) ) )
+            {
+                inside = !inside;
+            }
+        }
+
+        if( inside )
+            return true;
+
+        for( size_t i = 0; i + 1 < aPoly.size(); ++i )
+        {
+            const PADS_IO::POINT& p1 = aPoly[i];
+            const PADS_IO::POINT& p2 = aPoly[i + 1];
+            double                dx = p2.x - p1.x;
+            double                dy = p2.y - p1.y;
+            double                denom = dx * dx + dy * dy;
+            double                t = denom > 1e-18
+                                              ? std::clamp( ( ( aPt.x - p1.x ) * dx + ( aPt.y - p1.y ) * dy ) / denom,
+                                                            0.0, 1.0 )
+                                              : 0.0;
+            double                qx = aPt.x - ( p1.x + t * dx );
+            double                qy = aPt.y - ( p1.y + t * dy );
+
+            if( qx * qx + qy * qy <= marginSq )
+                return true;
+        }
+
+        return false;
+    };
+
+    std::vector<const Level0Candidate*> enclosing;
+
+    for( const Level0Candidate& cand : candidates )
+    {
+        if( !partPts.empty() || !copperRoutePts.empty() )
+        {
+            const double loX = cand.minX - margin;
+            const double hiX = cand.maxX + margin;
+            const double loY = cand.minY - margin;
+            const double hiY = cand.maxY + margin;
+
+            bool allCopperInBBox = true;
+
+            for( const PADS_IO::POINT& pt : copperRoutePts )
+            {
+                if( pt.x < loX || pt.x > hiX || pt.y < loY || pt.y > hiY )
+                {
+                    allCopperInBBox = false;
+                    break;
+                }
+            }
+
+            if( !allCopperInBBox )
+                continue;
+
+            if( !partPts.empty() )
+            {
+                size_t insideCount = 0;
+
+                for( const PADS_IO::POINT& pt : partPts )
+                {
+                    if( pt.x >= loX && pt.x <= hiX && pt.y >= loY && pt.y <= hiY
+                        && pointInsideOrNear( pt, cand.poly ) )
+                    {
+                        insideCount++;
+                    }
+                }
+
+                if( partPts.size() < 10 )
+                {
+                    if( insideCount < partPts.size() )
+                        continue;
+                }
+                else if( insideCount * 10 < partPts.size() * 9 )
+                {
+                    continue;
+                }
+            }
+        }
+        else
+        {
+            if( candidates.size() != 1 )
+                continue;
+
+            bool otherOutside = false;
+
+            for( size_t idx = 0; idx < aGraphicLines.size(); ++idx )
+            {
+                if( idx == cand.index )
+                    continue;
+
+                const PADS_IO::GRAPHIC_LINE& other = aGraphicLines[idx];
+
+                if( other.layer != PADS_LAYER_MAPPER::LAYER_PAD_STACK_INNER || isFullCircle( other ) )
+                    continue;
+
+                for( const PADS_IO::ARC_POINT& pt : other.points )
+                {
+                    if( pt.x < cand.minX - eps || pt.x > cand.maxX + eps || pt.y < cand.minY - eps
+                        || pt.y > cand.maxY + eps )
+                    {
+                        otherOutside = true;
+                        break;
+                    }
+                }
+
+                if( otherOutside )
+                    break;
+            }
+
+            if( otherOutside )
+                continue;
+        }
+
+        enclosing.push_back( &cand );
+    }
+
+    if( enclosing.size() != 1 )
+        return std::nullopt;
+
+    const Level0Candidate& winner = *enclosing.front();
+
+    for( const Level0Candidate& other : candidates )
+    {
+        if( other.index == winner.index )
+            continue;
+
+        if( other.minX < winner.minX - eps || other.maxX > winner.maxX + eps || other.minY < winner.minY - eps
+            || other.maxY > winner.maxY + eps )
+        {
+            return std::nullopt;
+        }
+    }
+
+    return winner.index;
+}
+
+
 int PADS_PCB_CONVERTER::ScaleSize( double aVal ) const
 {
     int64_t nm = m_unitConverter.ToNanometersSize( aVal );

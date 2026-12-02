@@ -29,6 +29,7 @@
 #include <wx/filename.h>
 
 #include <json_common.h>
+#include <kemi_format_profile.h>
 
 #include <filesystem>
 #include <fstream>
@@ -36,6 +37,15 @@
 
 namespace fs = std::filesystem;
 
+static void writeNativeProjectFixture( const fs::path& aPath, nlohmann::json aDocument )
+{
+    KEMI_FORMAT::StampJsonMarker( aDocument, KEMI_FORMAT::DOC::PROJECT );
+    std::ofstream output( aPath );
+    BOOST_REQUIRE( output.is_open() );
+    output << aDocument.dump( 2 );
+    output.close();
+    BOOST_REQUIRE( output.good() );
+}
 
 class PROJECT_FILE_TEST_FIXTURE
 {
@@ -64,9 +74,9 @@ BOOST_FIXTURE_TEST_SUITE( ProjectFile, PROJECT_FILE_TEST_FIXTURE )
 
 BOOST_AUTO_TEST_CASE( Ipc2581ExplicitEmptySectionsRoundTrips )
 {
-    fs::path projectPath = m_tempDir / "api_kitchen_sink.kicad_pro";
-    fs::copy_file( fs::path( KI_TEST::GetTestDataRootDir() ) / "pcbnew" / "api_kitchen_sink.kicad_pro",
-                   projectPath );
+    fs::path projectPath = m_tempDir / "api_kitchen_sink.kemi_pro";
+    std::ifstream source( fs::path( KI_TEST::GetTestDataRootDir() ) / "pcbnew" / "api_kitchen_sink.kicad_pro" );
+    writeNativeProjectFixture( projectPath, nlohmann::json::parse( source ) );
 
     {
         SETTINGS_MANAGER mgr;
@@ -337,7 +347,7 @@ BOOST_AUTO_TEST_CASE( UnloadProjectSavesToOwnDirectory )
     {
         std::string content = "{\n"
                               "    \"meta\": {\n"
-                              "        \"filename\": \"" + projectName + ".kicad_pro\",\n"
+                              "        \"filename\": \"" + projectName + ".kemi_pro\",\n"
                               "        \"version\": 3\n"
                               "    },\n"
                               "    \"schematic\": {\n"
@@ -345,23 +355,21 @@ BOOST_AUTO_TEST_CASE( UnloadProjectSavesToOwnDirectory )
                               "            {\n"
                               "                \"uuid\": \"00000000-0000-0000-0000-000000000000\",\n"
                               "                \"name\": \"" + projectName + "\",\n"
-                              "                \"filename\": \"" + projectName + ".kicad_sch\"\n"
+                              "                \"filename\": \"" + projectName + ".kemi_sch\"\n"
                               "            }\n"
                               "        ]\n"
                               "    }\n"
                               "}\n";
-        std::ofstream out( aDir / ( projectName + ".kicad_pro" ) );
-        out << content;
-        out.close();
+        writeNativeProjectFixture( aDir / ( projectName + ".kemi_pro" ), nlohmann::json::parse( content ) );
 
-        std::ofstream sch( aDir / ( projectName + ".kicad_sch" ) );
-        sch << "(kicad_sch (version 20231120) (generator \"eeschema\") (generator_version \"9.99\")";
+        std::ofstream sch( aDir / ( projectName + ".kemi_sch" ) );
+        sch << "(kemi_sch (format_version 1) (version 20231120) (generator \"eeschema\") (generator_version \"9.99\")";
         sch << " (uuid \"12345678-1234-1234-1234-123456789abc\") (paper \"A4\"))";
         sch.close();
     };
 
-    fs::path proAPath = projADir / ( projectName + ".kicad_pro" );
-    fs::path proBPath = projBDir / ( projectName + ".kicad_pro" );
+    fs::path proAPath = projADir / ( projectName + ".kemi_pro" );
+    fs::path proBPath = projBDir / ( projectName + ".kemi_pro" );
     writeProject( projADir );
     writeProject( projBDir );
 
@@ -443,14 +451,12 @@ BOOST_AUTO_TEST_CASE( NoRewriteWhenUnchanged )
     fs::path projectDir = m_tempDir / "unchanged_project";
     fs::create_directories( projectDir );
 
-    fs::path proPath = projectDir / "unchanged_project.kicad_pro";
+    fs::path proPath = projectDir / "unchanged_project.kemi_pro";
 
     // Produce a canonical, fully-populated current-version file with KiCad's own writer so the
     // reload round-trip is otherwise clean.
     {
-        std::ofstream seed( proPath );
-        seed << R"({"meta":{"version":3}})";
-        seed.close();
+        writeNativeProjectFixture( proPath, { { "meta", { { "version", 3 } } } } );
 
         SETTINGS_MANAGER mgr;
         BOOST_REQUIRE( mgr.LoadProject( wxString( proPath.string() ), true ) );
@@ -508,15 +514,12 @@ BOOST_AUTO_TEST_CASE( NoRewriteWhenUnchanged )
 
 BOOST_AUTO_TEST_CASE( AliasMigrationPreservesNonemptyDefinitions )
 {
-    const fs::path projectPath = m_tempDir / "aliases.kicad_pro";
+    const fs::path projectPath = m_tempDir / "aliases.kemi_pro";
     const nlohmann::json aliases = { { "USB", { "D+", "D-" } } };
 
     {
-        std::ofstream output( projectPath );
-        output << nlohmann::json( { { "meta", { { "version", 3 } } },
-                                   { "schematic", { { "bus_aliases", aliases } } } } ).dump( 2 );
-        output.close();
-        BOOST_REQUIRE( output.good() );
+        writeNativeProjectFixture( projectPath, { { "meta", { { "version", 3 } } },
+                                                { "schematic", { { "bus_aliases", aliases } } } } );
     }
 
     SETTINGS_MANAGER manager;

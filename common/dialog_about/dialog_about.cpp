@@ -78,10 +78,8 @@ DIALOG_ABOUT::DIALOG_ABOUT( EDA_BASE_FRAME *aParent, ABOUT_APP_INFO& aAppInfo ) 
     {
         wxIcon icon;
 
-        if( IsNightlyVersion() )
-            icon.CopyFromBitmap( KiBitmap( BITMAPS::icon_kicad_nightly ) );
-        else
-            icon.CopyFromBitmap( KiBitmap( BITMAPS::icon_kicad ) );
+        // The fallback must use the same brand as the manager window.
+        icon.CopyFromBitmap( KiBitmap( BITMAPS::icon_kicad ) );
 
         SetIcon( icon );
         m_bitmapApp->SetBitmap( icon );

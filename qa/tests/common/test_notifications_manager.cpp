@@ -34,13 +34,13 @@ BOOST_AUTO_TEST_SUITE( Notifications )
 BOOST_AUTO_TEST_CASE( CreateAndPersist )
 {
     KI_TEST::SCOPED_TEMP_DIR        tempDir( "notifications_manager_test" );
-    KI_TEST::SCOPED_PROCESS_ENV_VAR env( wxS( "KICAD_CACHE_HOME" ), tempDir.PathStr() );
+    KI_TEST::SCOPED_PROCESS_ENV_VAR env( wxS( "KEMICAD_CACHE_HOME" ), tempDir.PathStr() );
 
     const wxString userCachePath = PATHS::GetUserCachePath();
 
     // Make srue this is in the temp dir so we don't pollute anything
     BOOST_REQUIRE_MESSAGE( userCachePath.StartsWith( tempDir.PathStr() ),
-                           "KICAD_CACHE_HOME must be in a temp dir for this test" );
+                           "KEMICAD_CACHE_HOME must be in a temp dir for this test" );
 
     wxFileName::Mkdir( userCachePath, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL );
 

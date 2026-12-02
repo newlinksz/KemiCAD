@@ -245,7 +245,7 @@ void LoadAndTestBoardFile( const wxString aRelativePath, bool aRoundtrip,
     {
         SCOPED_TEMP_DIR tempDir( "kicad_qa_brd_roundtrip" );
 
-        const auto savePath = tempDir.Path() / ( aRelativePath.ToStdString() + ".kicad_pcb" );
+        const auto savePath = tempDir.Path() / ( aRelativePath.ToStdString() + ".kemi_pcb" );
         KI_TEST::DumpBoardToFile( *board1, savePath.string() );
 
         std::unique_ptr<BOARD> board2 = KI_TEST::ReadBoardFromFileOrStream( savePath.string() );

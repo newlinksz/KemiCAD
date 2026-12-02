@@ -801,10 +801,11 @@ BOOST_AUTO_TEST_CASE( FootprintLibraryConversionUsesKemiPolicy )
     const wxString source = m_directory.CreateChildDirStr( wxS( "source.pretty" ) );
     const wxString output = wxFileName( m_outputDirectory, wxS( "converted.pretty" ) ).GetFullPath();
     const wxString legacy = wxFileName( source, wxS( "Imported.kicad_mod" ) ).GetFullPath();
-    FOOTPRINT footprint( nullptr );
-    footprint.SetFPID( LIB_ID( wxEmptyString, wxS( "Imported" ) ) );
-    PCB_IO_KICAD_SEXPR writer;
-    writer.FootprintSave( legacy, &footprint );
+    // This is an external input fixture; the product writer intentionally cannot create it.
+    writeText( legacy, wxS( "(footprint \"Imported\" (version 20240108)"
+                            " (generator pcbnew) (layer \"F.Cu\")"
+                            " (pad \"1\" smd rect (at 0 0) (size 1 1)"
+                            " (layers \"F.Cu\" \"F.Paste\" \"F.Mask\")))" ) );
     BOOST_REQUIRE( wxFileExists( legacy ) );
     const DIRECTORY_SNAPSHOT sourceBefore = snapshotDirectory( source );
     WX_STRING_REPORTER reporter;

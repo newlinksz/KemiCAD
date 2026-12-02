@@ -142,6 +142,11 @@ BOOST_AUTO_TEST_SUITE( RemoteSymbolImportTests )
 BOOST_AUTO_TEST_CASE( ImportWritesDownloadedAssets )
 {
     const wxString outputDir = tempDir();
+    std::string payloadWithKeep = symbolPayload( "R" );
+    payloadWithKeep.insert( payloadWithKeep.rfind( ')' ), "\n(symbol \"Keep\")\n" );
+    auto importManifest = manifest();
+    importManifest.assets[0].size_bytes = static_cast<long long>( payloadWithKeep.size() );
+    importManifest.assets[0].sha256 = sha256Hex( payloadWithKeep );
     EESCHEMA_SETTINGS* settings = GetAppSettings<EESCHEMA_SETTINGS>( "eeschema" );
     BOOST_REQUIRE( settings );
     settings->m_RemoteSymbol.destination_dir = outputDir;
@@ -157,8 +162,7 @@ BOOST_AUTO_TEST_CASE( ImportWritesDownloadedAssets )
                 if( aUrl.EndsWith( wxString( "acme-res-10k.kicad_sym" ) ) )
                 {
                     aResponse.content_type = wxString( "application/x-kicad-symbol" );
-                    const std::string payload = symbolPayload( "R" );
-                    aResponse.payload.assign( payload.begin(), payload.end() );
+                    aResponse.payload.assign( payloadWithKeep.begin(), payloadWithKeep.end() );
                     return true;
                 }
 
@@ -171,12 +175,18 @@ BOOST_AUTO_TEST_CASE( ImportWritesDownloadedAssets )
     REMOTE_SYMBOL_IMPORT_JOB job( nullptr, &downloader );
     wxString error;
 
-    BOOST_REQUIRE( job.Import( provider(), importContext(), manifest(), false, error ) );
+    BOOST_REQUIRE_MESSAGE( job.Import( provider(), importContext(), importManifest, false, error ), error );
 
     wxFileName symbolPath( outputDir, wxString() );
     symbolPath.AppendDir( wxString( "symbols" ) );
-    symbolPath.SetFullName( wxString( "testremote_device.kicad_sym" ) );
+    symbolPath.SetFullName( wxString( "testremote_device.kemi_sym" ) );
     BOOST_CHECK( symbolPath.FileExists() );
+    const std::string nativeBytes = KI_TEST::LoadStringData( symbolPath.GetFullPath() );
+    BOOST_CHECK( nativeBytes.starts_with( "(kemi_symbol_lib" ) );
+    BOOST_CHECK( nativeBytes.find( "(format_version 1)" ) != std::string::npos );
+    wxFileName officialPath( symbolPath );
+    officialPath.SetExt( wxS( "kicad_sym" ) );
+    BOOST_CHECK( !officialPath.FileExists() );
 
     wxFileName footprintPath( outputDir, wxString() );
     footprintPath.AppendDir( wxString( "footprints" ) );
@@ -191,6 +201,7 @@ BOOST_AUTO_TEST_CASE( ImportWritesDownloadedAssets )
 
     LIB_SYMBOL* loaded = plugin->LoadSymbol( symbolPath.GetFullPath(), wxString( "R" ) );
     BOOST_REQUIRE( loaded );
+    BOOST_REQUIRE( plugin->LoadSymbol( symbolPath.GetFullPath(), wxS( "Keep" ) ) );
     BOOST_CHECK_EQUAL( loaded->GetFootprintProp().ToStdString(),
                        std::string( "testremote_resistor_smd:R_0603_1608Metric" ) );
 }
@@ -312,7 +323,7 @@ BOOST_AUTO_TEST_CASE( ImportLinksFirstFootprintAndAddsAlternatesAsFilters )
 
     wxFileName symbolPath( outputDir, wxString() );
     symbolPath.AppendDir( wxString( "symbols" ) );
-    symbolPath.SetFullName( wxString( "testremote_device.kicad_sym" ) );
+    symbolPath.SetFullName( wxString( "testremote_device.kemi_sym" ) );
     BOOST_REQUIRE( symbolPath.FileExists() );
 
     IO_RELEASER<SCH_IO> plugin( SCH_IO_MGR::FindPlugin( SCH_IO_MGR::SCH_KICAD ) );
@@ -351,7 +362,7 @@ BOOST_AUTO_TEST_CASE( SaveCreatesMissingSymbolLibrary )
     BOOST_REQUIRE( symbol );
 
     const wxString nickname = wxS( "testremote_device" );
-    wxFileName     libFile( outputDir, nickname, wxS( "kicad_sym" ) );
+    wxFileName     libFile( outputDir, nickname, wxS( "kemi_sym" ) );
 
     BOOST_CHECK_MESSAGE( SaveRemoteSymbolToLibrary( *adapter, libFile, nickname, false, std::move( symbol ), error ),
                          error );

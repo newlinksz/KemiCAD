@@ -622,6 +622,8 @@ private:
     std::set<std::string>                       m_nativePowerFamilies;
     std::map<std::string, std::string>             m_globalNetNames;
     std::map<std::string, std::string>             m_globalNetAliases;
+    /** Folded power names merged by a power object that sits on two or more differently named power nets. */
+    std::set<std::string>                          m_mergedPowerNames;
     std::set<std::string>                          m_powerNetNames;
     std::set<std::string>                          m_offpageNetNames;
     std::set<std::string>                          m_connectedBlockInterfaceNames;

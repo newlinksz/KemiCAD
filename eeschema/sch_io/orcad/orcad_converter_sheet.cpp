@@ -1725,6 +1725,67 @@ void ORCAD_CONVERTER::acceptPowerAliases( const std::map<std::string, POWER_ALIA
         if( target.second * 2 > evidence.placements )
             m_globalNetAliases[sourceName] = target.first;
     }
+
+    // A Capture power object joins its own global name to the net it is placed on. When one power name is placed
+    // on several differently named power nets (e.g. VDD33 on both VDDIO and +3V3_Standby), Capture merges all of
+    // them into one net; the majority rule above cannot express that, so union the names and pick one canonical
+    // name (lowest folded name, as Capture's netlister does) for every member.
+    std::map<std::string, std::string> parent;
+    std::map<std::string, std::string> display;
+
+    std::function<std::string( const std::string& )> find = [&]( const std::string& aKey ) -> std::string
+    {
+        auto it = parent.find( aKey );
+
+        if( it == parent.end() || it->second == aKey )
+            return aKey;
+
+        return it->second = find( it->second );
+    };
+
+    auto join = [&]( const std::string& aKey, const std::string& aName, const std::string& aOther,
+                     const std::string& aOtherName )
+    {
+        parent.emplace( aKey, aKey );
+        parent.emplace( aOther, aOther );
+        display.emplace( aKey, aName );
+        display.emplace( aOther, aOtherName );
+        std::string a = find( aKey );
+        std::string b = find( aOther );
+
+        if( a != b )
+            parent[std::max( a, b )] = std::min( a, b );
+    };
+
+    for( const auto& [sourceName, evidence] : aCandidates )
+    {
+        if( evidence.targets.size() < 2 || m_globalNetAliases.count( sourceName ) )
+            continue;
+
+        auto sourceDisplay = m_globalNetNames.find( sourceName );
+        std::string sourceShown = sourceDisplay != m_globalNetNames.end() ? sourceDisplay->second : sourceName;
+
+        for( const auto& [targetKey, target] : evidence.targets )
+        {
+            auto        aliased = m_globalNetAliases.find( targetKey );
+            std::string name = aliased != m_globalNetAliases.end() ? aliased->second : target.first;
+            join( sourceName, sourceShown, OrcadLower( name ), name );
+        }
+    }
+
+    for( const auto& [key, ignored] : parent )
+    {
+        std::string root = find( key );
+
+        if( root == key && std::none_of( parent.begin(), parent.end(),
+                                         [&]( const auto& aOther ) { return aOther.first != key && find( aOther.first ) == key; } ) )
+            continue;
+
+        m_mergedPowerNames.insert( key );
+
+        if( root != key )
+            m_globalNetAliases[key] = display[root];
+    }
 }
 
 
@@ -4351,6 +4412,9 @@ const ORCAD_SYMBOL_DEF* ORCAD_CONVERTER::graphicDefinition( const ORCAD_GRAPHIC_
 
 void ORCAD_CONVERTER::applyTitleBlock( const ORCAD_RAW_PAGE& aPage, SCH_SCREEN* aScreen )
 {
+    if( !aPage.settings.titleblockDisplayed && !aPage.settings.titleblockPrinted )
+        return;
+
     for( const ORCAD_GRAPHIC_INST& tbInst : aPage.titleBlocks )
     {
         const ORCAD_SYMBOL_DEF* symbolDef = graphicDefinition( tbInst );
@@ -4467,14 +4531,15 @@ void ORCAD_CONVERTER::applyTitleBlock( const ORCAD_RAW_PAGE& aPage, SCH_SCREEN* 
 
             int      fontId = displayFontId( dp );
             bool     templateFont = displayUsesTemplateFont( dp );
+            bool     vertical = ( dp.rotation & 1 ) != 0;
             VECTOR2I position = displayPropPosition( dp, OrcadDbuToIu( tbInst.bbox.x1 + dp.x, tbInst.bbox.y1 + dp.y ) );
             SCH_TEXT* text = new SCH_TEXT( position, content, LAYER_NOTES );
-            text->SetTextAngle( ( dp.rotation & 1 ) ? ANGLE_VERTICAL : ANGLE_HORIZONTAL );
+            text->SetTextAngle( vertical ? ANGLE_VERTICAL : ANGLE_HORIZONTAL );
             text->SetTextSize( textSize( fontId, templateFont ) );
             applyFont( text, fontId, templateFont );
             applyMultilineSpacing( text, fontId, templateFont );
             text->SetTextColor( KIGFX::COLOR4D( 0.0, 0.0, 0.0, 1.0 ) );
-            text->SetHorizJustify( GR_TEXT_H_ALIGN_LEFT );
+            text->SetHorizJustify( vertical ? GR_TEXT_H_ALIGN_RIGHT : GR_TEXT_H_ALIGN_LEFT );
             text->SetVertJustify( GR_TEXT_V_ALIGN_TOP );
             appendPageItem( aScreen, text );
         }
@@ -6458,6 +6523,40 @@ void ORCAD_CONVERTER::placeWires( const ORCAD_RAW_PAGE& aPage, SCH_SCREEN* aScre
         }
     }
 
+    std::map<std::string, std::set<uint32_t>> pageNetIdsByLowerName;
+
+    auto recordPageNetName = [&]( uint32_t aNetId, const std::string& aRawName )
+    {
+        std::string name = kicadElectricalNetName( trimmed( aRawName ) );
+
+        if( !name.empty() )
+            pageNetIdsByLowerName[OrcadLower( name )].insert( aNetId );
+    };
+
+    for( const auto& [netId, aliases] : aPage.netAliases )
+    {
+        for( const std::string& aliasName : aliases )
+            recordPageNetName( netId, aliasName );
+    }
+
+    for( const auto& [netId, name] : aPage.netmap )
+        recordPageNetName( netId, name );
+
+    for( const auto& [netId, namePtr] : netNamesById )
+    {
+        if( namePtr )
+            recordPageNetName( netId, *namePtr );
+    }
+
+    for( const ORCAD_WIRE& wire : aPage.wires )
+    {
+        if( wire.isBus )
+            continue;
+
+        for( const ORCAD_ALIAS& alias : wire.aliases )
+            recordPageNetName( wire.id, alias.name );
+    }
+
     for( size_t wireIndex = 0; wireIndex < aPage.wires.size(); ++wireIndex )
     {
         const ORCAD_WIRE& wire = aPage.wires[wireIndex];
@@ -6670,14 +6769,82 @@ void ORCAD_CONVERTER::placeWires( const ORCAD_RAW_PAGE& aPage, SCH_SCREEN* aScre
             // Quadrants 2/3 fold to 0/90 so text reads upright.
             int  quadrant = alias.rotation & 3;
             int  fontId = wireAliasFontId( alias );
-            bool electrical = !( ambiguousNetIds.count( wire.id ) && netName != netNamesById.end()
-                                 && isPowerNetName( *netName->second )
-                                 && canonicalGlobalNetName( alias.name ) != *netName->second );
+            bool isAmbiguousPowerMismatch = ambiguousNetIds.count( wire.id ) && netName != netNamesById.end()
+                                            && isPowerNetName( *netName->second )
+                                            && canonicalGlobalNetName( alias.name ) != *netName->second;
+            bool electrical = !isAmbiguousPowerMismatch;
+            bool occurrenceCaseVariant = false;
+            bool keepPageMultiAlias = false;
 
-            if( !mappedBusAlias && occurrenceNamesByNetId.count( wire.id ) && netName != netNamesById.end()
+            auto checkKeepPageMultiAlias = [&]( const std::string& aResolvedName ) -> bool
+            {
+                if( wire.isBus || !ambiguousNetIds.count( wire.id ) || renamedNetIds.count( wire.id )
+                    || isPowerNetName( alias.name ) )
+                {
+                    return false;
+                }
+
+                const std::string aliasKey = OrcadLower( electricalName );
+                auto              owners = pageNetIdsByLowerName.find( aliasKey );
+                bool              uniqueToNet = owners != pageNetIdsByLowerName.end()
+                                                && owners->second.size() == 1
+                                                && *owners->second.begin() == wire.id;
+                auto              pageAliasesIt = aPage.netAliases.find( wire.id );
+                bool              resolvedIsLocalAlias =
+                        ( pageAliasesIt != aPage.netAliases.end()
+                          && std::any_of( pageAliasesIt->second.begin(), pageAliasesIt->second.end(),
+                                          [&]( const std::string& aLocal )
+                                          {
+                                              return OrcadIEquals( kicadElectricalNetName( trimmed( aLocal ) ),
+                                                                   aResolvedName );
+                                          } ) )
+                        || ( isPowerNetName( *netName->second ) && globalInterfaceNamesByNetId.count( wire.id )
+                             && std::any_of( globalInterfaceNamesByNetId[wire.id].begin(),
+                                             globalInterfaceNamesByNetId[wire.id].end(),
+                                             [&]( const std::string& aGlobal )
+                                             {
+                                                 return OrcadIEquals( kicadElectricalNetName( trimmed( aGlobal ) ),
+                                                                      aResolvedName );
+                                             } ) );
+                return uniqueToNet && resolvedIsLocalAlias;
+            };
+
+            if( !mappedBusAlias && netName != netNamesById.end()
+                && ( occurrenceNamesByNetId.count( wire.id ) || isAmbiguousPowerMismatch )
                 && canonicalGlobalNetName( alias.name ) != canonicalGlobalNetName( *netName->second ) )
             {
-                electrical = false;
+                const std::string resolvedName = kicadElectricalNetName( *netName->second );
+                occurrenceCaseVariant = !wire.isBus && OrcadIEquals( electricalName, resolvedName );
+
+                // Capture treats these spellings as one net. Keep its canonical electrical name at the drawn alias.
+                if( occurrenceCaseVariant )
+                {
+                    electricalText = FromOrcadString( resolvedName );
+                    electrical = true;
+                }
+                else
+                {
+                    // Multiple explicit aliases on one page-local scalar net (e.g. TX_C+/HTX_C+,
+                    // CC0A/U_CC1, SS_RXP/USB_RXP_UP): keep each non-power alias as an electrical
+                    // label when it belongs exclusively to this net on the page and the net was
+                    // not renamed by hierarchy flattening.
+                    keepPageMultiAlias = checkKeepPageMultiAlias( resolvedName );
+
+                    if( keepPageMultiAlias )
+                    {
+                        const std::string canonicalAlias =
+                                kicadElectricalNetName( canonicalGlobalNetName( trimmed( alias.name ) ) );
+
+                        if( OrcadIEquals( canonicalAlias, electricalName ) )
+                            electricalText = FromOrcadString( canonicalAlias );
+
+                        electrical = true;
+                    }
+                    else
+                    {
+                        electrical = false;
+                    }
+                }
             }
 
             VECTOR2I electricalAnchor = anchor;
@@ -6701,7 +6868,9 @@ void ORCAD_CONVERTER::placeWires( const ORCAD_RAW_PAGE& aPage, SCH_SCREEN* aScre
                 electricalAnchor = candidate;
             }
 
-            if( electrical && ( ( electricalText != text && !mappedBusAlias ) || electricalAnchor != anchor ) )
+            if( electrical
+                && ( ( electricalText != text && !mappedBusAlias && !occurrenceCaseVariant && !keepPageMultiAlias )
+                     || electricalAnchor != anchor ) )
             {
                 SCH_LABEL* label =
                         new SCH_LABEL( OrcadDbuToIu( electricalAnchor.x, electricalAnchor.y ), electricalText );

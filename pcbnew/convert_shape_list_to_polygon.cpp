@@ -192,8 +192,21 @@ using KDTree = nanoflann::KDTreeSingleIndexAdaptor<nanoflann::L2_Simple_Adaptor<
                                                    PCB_SHAPE_ENDPOINTS_ADAPTOR,
                                                    2 /* dim */ >;
 
+struct OUTLINE_SEGMENT_LESS
+{
+    bool operator()( const std::pair<VECTOR2I, VECTOR2I>& aLeft,
+                     const std::pair<VECTOR2I, VECTOR2I>& aRight ) const
+    {
+        // VECTOR2's relational operators compare norms, not coordinate identity.
+        int first = LexicographicalCompare( aLeft.first, aRight.first );
+        return first != 0 ? first < 0 : LexicographicalCompare( aLeft.second, aRight.second ) < 0;
+    }
+};
+
+using OUTLINE_SHAPE_OWNERS = std::map<std::pair<VECTOR2I, VECTOR2I>, PCB_SHAPE*, OUTLINE_SEGMENT_LESS>;
+
 static void processClosedShape( PCB_SHAPE* aShape, SHAPE_LINE_CHAIN& aContour,
-                                std::map<std::pair<VECTOR2I, VECTOR2I>, PCB_SHAPE*>& aShapeOwners,
+                                OUTLINE_SHAPE_OWNERS& aShapeOwners,
                                 int aErrorMax, bool aAllowUseArcsInPolygons )
 {
     switch( aShape->GetShape() )
@@ -301,7 +314,7 @@ static void processClosedShape( PCB_SHAPE* aShape, SHAPE_LINE_CHAIN& aContour,
 }
 
 static void processShapeSegment( PCB_SHAPE* aShape, SHAPE_LINE_CHAIN& aContour, VECTOR2I& aPrevPt,
-                                 std::map<std::pair<VECTOR2I, VECTOR2I>, PCB_SHAPE*>& aShapeOwners,
+                                 OUTLINE_SHAPE_OWNERS& aShapeOwners,
                                  int aErrorMax, int aChainingEpsilon, bool aAllowUseArcsInPolygons )
 {
     switch( aShape->GetShape() )
@@ -613,7 +626,7 @@ static bool checkSelfIntersections( SHAPE_POLY_SET& aPolygons, OUTLINE_ERROR_HAN
         {
             const SEG& seg2 = segments[j];
 
-            if( seg2.A > seg1.B )
+            if( LexicographicalCompare( seg2.A, seg1.B ) > 0 )
                 break;
 
             if( seg1 == seg2 || ( seg1.A == seg2.B && seg1.B == seg2.A ) )
@@ -809,7 +822,7 @@ static bool buildChainedClosedContour( PCB_SHAPE* aStart, std::set<PCB_SHAPE*>& 
         return false;
 
     // Build the contour from the closed chain, mirroring doConvertOutlineToPolygon().
-    std::map<std::pair<VECTOR2I, VECTOR2I>, PCB_SHAPE*> shapeOwners;
+    OUTLINE_SHAPE_OWNERS shapeOwners;
     PCB_SHAPE*                                          first = chain.front();
     VECTOR2I                                            startPt;
 
@@ -867,12 +880,17 @@ bool doConvertOutlineToPolygon( std::vector<PCB_SHAPE*>& aShapeList, SHAPE_POLY_
     KDTree                      kdTree( 2, adaptor );
 
     // Keep a list of where the various shapes came from
-    std::map<std::pair<VECTOR2I, VECTOR2I>, PCB_SHAPE*> shapeOwners;
+    OUTLINE_SHAPE_OWNERS shapeOwners;
 
     auto fetchOwner =
             [&]( const SEG& seg ) -> PCB_SHAPE*
             {
                 auto it = shapeOwners.find( std::make_pair( seg.A, seg.B ) );
+
+                // The intersection sweep canonicalizes segment direction.
+                if( it == shapeOwners.end() )
+                    it = shapeOwners.find( std::make_pair( seg.B, seg.A ) );
+
                 return it == shapeOwners.end() ? nullptr : it->second;
             };
 
@@ -1299,7 +1317,7 @@ bool TestBoardOutlinesGraphicItems( BOARD* aBoard, int aMinDist, OUTLINE_ERROR_H
             || shape->GetShape() == SHAPE_T::ELLIPSE )
         {
             SHAPE_LINE_CHAIN                                    contour;
-            std::map<std::pair<VECTOR2I, VECTOR2I>, PCB_SHAPE*> shapeOwners;
+            OUTLINE_SHAPE_OWNERS shapeOwners;
 
             processClosedShape( shape, contour, shapeOwners, shape->GetMaxError(), true );
             closedContours.emplace_back( shape, std::move( contour ) );
@@ -1318,15 +1336,31 @@ bool TestBoardOutlinesGraphicItems( BOARD* aBoard, int aMinDist, OUTLINE_ERROR_H
     if( !openShapes.empty() )
     {
         std::vector<PCB_SHAPE*>     openShapeList( openShapes.begin(), openShapes.end() );
+
+        // Addresses change when a board is reloaded. Use persistent identity for
+        // contour seeds and KD-tree tie breaking, including each contour's owner.
+        std::sort( openShapeList.begin(), openShapeList.end(),
+                   []( const PCB_SHAPE* aLeft, const PCB_SHAPE* aRight )
+                   {
+                       return aLeft->m_Uuid < aRight->m_Uuid;
+                   } );
+
         PCB_SHAPE_ENDPOINTS_ADAPTOR adaptor( openShapeList );
         KDTree                      kdTree( 2, adaptor );
 
         int chainingEpsilon = aBoard->GetOutlinesChainingEpsilon();
         int maxError = aBoard->GetDesignSettings().m_MaxError;
+        size_t nextSeed = 0;
 
         while( !openShapes.empty() )
         {
-            PCB_SHAPE*       start = *openShapes.begin();
+            while( nextSeed < openShapeList.size() && !openShapes.count( openShapeList[nextSeed] ) )
+                ++nextSeed;
+
+            if( nextSeed == openShapeList.size() )
+                return false;
+
+            PCB_SHAPE*       start = openShapeList[nextSeed];
             SHAPE_LINE_CHAIN contour;
             PCB_SHAPE*       owner = nullptr;
 

@@ -40,6 +40,9 @@
 #include <wx/filename.h>
 
 #include "command_api_server.h"
+#include "api_handler_autoroute.h"
+
+#include <build_version.h>
 
 #define ARG_PATH "path"
 #define ARG_SOCKET "--socket"
@@ -76,6 +79,8 @@ int CLI::API_SERVER_COMMAND::doPerform( KIWAY& aKiway )
     using namespace kiapi::common;
 
     std::unique_ptr<KICAD_API_SERVER> server = std::make_unique<KICAD_API_SERVER>( false );
+    API_HANDLER_AUTOROUTE             autorouteHandler;
+
     API_HANDLER_COMMON                commonHandler;
     API_HANDLER_LIBRARIES             designBlockLibrariesHandler( LIBRARY_TABLE_TYPE::DESIGN_BLOCK );
 
@@ -658,6 +663,7 @@ int CLI::API_SERVER_COMMAND::doPerform( KIWAY& aKiway )
 
     server->RegisterHandler( &commonHandler );
     server->RegisterHandler( &designBlockLibrariesHandler );
+    server->RegisterHandler( &autorouteHandler );
     server->Start();
 
     if( !server->Running() )
@@ -724,6 +730,7 @@ int CLI::API_SERVER_COMMAND::doPerform( KIWAY& aKiway )
     closeAllDocuments( closeAllReq );
     server->DeregisterHandler( &commonHandler );
     server->DeregisterHandler( &designBlockLibrariesHandler );
+    server->DeregisterHandler( &autorouteHandler );
 
     return EXIT_CODES::OK;
 }

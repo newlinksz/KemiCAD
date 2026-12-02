@@ -2344,11 +2344,64 @@ void PCB_IO_PADS::loadBoardOutline()
 
 void PCB_IO_PADS::loadGraphicLines()
 {
-    for( const PADS_IO::GRAPHIC_LINE& graphic : m_parser->GetGraphicLines() )
-    {
-        const std::vector<PADS_IO::ARC_POINT>& pts = graphic.points;
+    const std::vector<PADS_IO::GRAPHIC_LINE>& graphicLines = m_parser->GetGraphicLines();
 
-        PCB_LAYER_ID graphicLayer = getMappedLayer( graphic.layer );
+    for( size_t graphicIdx = 0; graphicIdx < graphicLines.size(); ++graphicIdx )
+    {
+        const PADS_IO::GRAPHIC_LINE&          graphic = graphicLines[graphicIdx];
+        const std::vector<PADS_IO::ARC_POINT>& pts = graphic.points;
+        PCB_LAYER_ID                          graphicLayer = UNDEFINED_LAYER;
+
+        if( graphic.layer == PADS_LAYER_MAPPER::LAYER_PAD_STACK_INNER )
+        {
+            const bool promotedSingleOutline =
+                    ( m_promotedLevel0OutlineIdx.has_value() && *m_promotedLevel0OutlineIdx == graphicIdx );
+            bool boardCopy = false;
+
+            if( !promotedSingleOutline && graphic.closed && pts.size() >= 3 )
+            {
+                double minX = 1e300, minY = 1e300, maxX = -1e300, maxY = -1e300;
+
+                for( const PADS_IO::ARC_POINT& pt : pts )
+                {
+                    minX = std::min( minX, pt.x );
+                    minY = std::min( minY, pt.y );
+                    maxX = std::max( maxX, pt.x );
+                    maxY = std::max( maxY, pt.y );
+                }
+
+                for( const PADS_IO::POLYLINE& outline : m_parser->GetBoardOutlines() )
+                {
+                    if( outline.points.size() < 3 )
+                        continue;
+
+                    double oMinX = 1e300, oMinY = 1e300, oMaxX = -1e300, oMaxY = -1e300;
+
+                    for( const PADS_IO::ARC_POINT& pt : outline.points )
+                    {
+                        oMinX = std::min( oMinX, pt.x );
+                        oMinY = std::min( oMinY, pt.y );
+                        oMaxX = std::max( oMaxX, pt.x );
+                        oMaxY = std::max( oMaxY, pt.y );
+                    }
+
+                    double w = oMaxX - oMinX, h = oMaxY - oMinY;
+
+                    if( w > 0 && h > 0 && std::abs( ( maxX - minX ) - w ) <= w * 1e-3
+                        && std::abs( ( maxY - minY ) - h ) <= h * 1e-3 )
+                    {
+                        boardCopy = true;
+                        break;
+                    }
+                }
+            }
+
+            graphicLayer = ( promotedSingleOutline || boardCopy ) ? Edge_Cuts : Dwgs_User;
+        }
+        else
+        {
+            graphicLayer = getMappedLayer( graphic.layer );
+        }
 
         if( graphicLayer == UNDEFINED_LAYER )
             continue;
@@ -2465,6 +2518,7 @@ void PCB_IO_PADS::clearLoadingState()
     m_converter.reset();
     m_pinToNetMap.clear();
     m_partToBlockMap.clear();
+    m_promotedLevel0OutlineIdx.reset();
     m_testPointIndex = 1;
 }
 
@@ -2649,7 +2703,21 @@ void PCB_IO_PADS::loadBoardSetup()
     }
 
     m_converter->SetOrigin( m_parser->GetParameters().origin.x, m_parser->GetParameters().origin.y );
-    m_converter->SetOriginFromOutlines( m_parser->GetBoardOutlines() );
+
+    m_promotedLevel0OutlineIdx = m_converter->FindPromotedLevel0OutlineIndex(
+            m_parser->GetBoardOutlines(), m_parser->GetGraphicLines(), m_parser->GetParts(),
+            m_parser->GetCopperShapes(), m_parser->GetPours(), m_parser->GetRoutes() );
+
+    if( !m_parser->GetBoardOutlines().empty() )
+    {
+        m_converter->SetOriginFromOutlines( m_parser->GetBoardOutlines() );
+    }
+    else if( m_promotedLevel0OutlineIdx.has_value() )
+    {
+        const PADS_IO::GRAPHIC_LINE& promoted = m_parser->GetGraphicLines()[*m_promotedLevel0OutlineIdx];
+        PADS_IO::POLYLINE            asOutline{ promoted.layer, promoted.width, promoted.closed, promoted.points };
+        m_converter->SetOriginFromOutlines( { asOutline } );
+    }
 
     m_converter->BuildStackup( padsLayerInfos );
 }

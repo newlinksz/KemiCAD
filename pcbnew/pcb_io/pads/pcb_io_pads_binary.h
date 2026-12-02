@@ -26,6 +26,7 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -115,6 +116,7 @@ private:
     std::unique_ptr<PADS_PCB_CONVERTER> m_converter;
     int                                 m_minObjectSize = 1000;
     std::map<wxString, std::string>     m_pinToNetMap;   ///< "<refdes>.<pin>" to PADS net name
+    std::optional<size_t>               m_promotedLevel0OutlineIdx;
 
     // One footprint per parser part index, so loadClusterGroups() can resolve the
     // part-index-keyed cluster membership to a footprint.

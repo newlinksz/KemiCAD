@@ -30,6 +30,8 @@
 #include <project_rescue.h>
 #include <pgm_base.h>
 #include <libraries/library_manager.h>
+#include <libraries/symbol_library_adapter.h>
+#include <project_sch.h>
 #include <wx/log.h>
 #include <project/project_file.h>
 #include <reporter.h>
@@ -325,6 +327,8 @@ BOOST_AUTO_TEST_CASE( OfficialSymbolLibraryFirstSaveRejectsExistingNativeTargets
             BOOST_REQUIRE( ( *table )->Save() );
             libraries.LoadProjectTables( project.DirStr(), { LIBRARY_TABLE_TYPE::SYMBOL } );
 
+            auto status = PROJECT_SCH::SymbolLibAdapter( &project.Project() )->LoadOne( wxS( "Parts" ) );
+            BOOST_REQUIRE( status && status->load_status == LOAD_STATUS::LOADED );
             SYMBOL_LIBRARY_MANAGER libraryManager( project.Project() );
 
             if( buffered )
@@ -649,7 +653,9 @@ BOOST_AUTO_TEST_CASE( OfficialSchematicFirstSaveCreatesNativeSiblingAndPreserves
     const wxString target = directory.ChildPathStr( wxS( "source.kemi_sch" ) );
     BOOST_REQUIRE( wxCopyFile( fixture, source ) );
     const std::string before = KI_TEST::LoadStringData( source );
-    PROJECT project;
+    SETTINGS_MANAGER projectSettings;
+    KI_TEST::SCOPED_TEMP_PROJECT fixtureProject( projectSettings, "sch-save-project", "project" );
+    PROJECT& project = fixtureProject.Project();
     SCHEMATIC schematic( &project );
     SCH_IO_KICAD_SEXPR io;
     SCH_SHEET* loaded = io.LoadSchematicFile( source, &schematic );
@@ -667,7 +673,11 @@ BOOST_AUTO_TEST_CASE( OfficialSchematicFirstSaveCreatesNativeSiblingAndPreserves
     conflicting.SetTopLevelSheets( { loaded } );
     BOOST_CHECK( !SCH_API_SAVE::SaveSchematic( conflicting, project ) );
     BOOST_CHECK( !SCH_API_SAVE::SaveSchematicAs( conflicting, project, target ) );
-    BOOST_CHECK( !SCH_API_SAVE::SaveSchematicCopy( conflicting, project, target, false ) );
+    // SaveCopy is an explicit destination operation; the API caller owns the overwrite
+    // option.  Its bool parameter controls project creation, not overwrite permission.
+    const wxString copy = directory.ChildPathStr( wxS( "explicit-copy.kemi_sch" ) );
+    BOOST_REQUIRE( SCH_API_SAVE::SaveSchematicCopy( conflicting, project, copy, false ) );
+    BOOST_CHECK( KI_TEST::LoadStringData( copy ).starts_with( "(kemi_sch" ) );
     BOOST_CHECK_EQUAL( KI_TEST::LoadStringData( source ), before );
     BOOST_CHECK_EQUAL( KI_TEST::LoadStringData( target ), nativeBefore );
     BOOST_CHECK_EQUAL( conflicting.RootScreen()->GetFileName(), source );
@@ -713,7 +723,9 @@ BOOST_AUTO_TEST_CASE( ReadOnlyOfficialSchematicSavesToWritableNativeSibling )
     BOOST_REQUIRE( ( sourcePermissions & std::filesystem::perms::owner_write )
                    == std::filesystem::perms::none );
 
-    PROJECT project;
+    SETTINGS_MANAGER projectSettings;
+    KI_TEST::SCOPED_TEMP_PROJECT fixtureProject( projectSettings, "sch-save-project", "project" );
+    PROJECT& project = fixtureProject.Project();
     SCHEMATIC schematic( &project );
     SCH_IO_KICAD_SEXPR io;
     SCH_SHEET* loaded = io.LoadSchematicFile( source, &schematic );
@@ -743,7 +755,9 @@ BOOST_AUTO_TEST_CASE( ReadOnlyOfficialSchematicSavesToWritableNativeSibling )
 BOOST_AUTO_TEST_CASE( SaveAsChildConflictRestoresOriginalRootAndDirtyFlags )
 {
     KI_TEST::SCOPED_TEMP_DIR directory( wxS( "sch-save-rollback" ) );
-    PROJECT project;
+    SETTINGS_MANAGER projectSettings;
+    KI_TEST::SCOPED_TEMP_PROJECT fixtureProject( projectSettings, "sch-save-project", "project" );
+    PROJECT& project = fixtureProject.Project();
     SCHEMATIC schematic( &project );
     SCH_SHEET* root = schematic.GetTopLevelSheet();
     const wxString original = directory.ChildPathStr( wxS( "root.kicad_sch" ) );
@@ -777,7 +791,9 @@ BOOST_AUTO_TEST_CASE( SaveAsChildConflictRestoresOriginalRootAndDirtyFlags )
 BOOST_AUTO_TEST_CASE( SharedHierarchySnapshotRestoresReferencesAndLateSaveFailure )
 {
     KI_TEST::SCOPED_TEMP_DIR directory( wxS( "sch-shared-rollback" ) );
-    PROJECT project;
+    SETTINGS_MANAGER projectSettings;
+    KI_TEST::SCOPED_TEMP_PROJECT fixtureProject( projectSettings, "sch-save-project", "project" );
+    PROJECT& project = fixtureProject.Project();
     SCHEMATIC schematic( &project );
     SCH_SHEET* root = schematic.GetTopLevelSheet();
     root->SetFileName( wxS( "root.kemi_sch" ) );
@@ -839,7 +855,9 @@ BOOST_AUTO_TEST_CASE( DesignBlockConvertsOfficialSchematicAndReopensNativeMember
     {
         BOOST_CHECK( aDoc == KEMI_FORMAT::DOC::SCHEMATIC );
         ++conversions;
-        PROJECT project;
+        SETTINGS_MANAGER projectSettings;
+        KI_TEST::SCOPED_TEMP_PROJECT fixtureProject( projectSettings, "sch-save-project", "project" );
+        PROJECT& project = fixtureProject.Project();
         SCHEMATIC schematic( &project );
         SCH_IO_KICAD_SEXPR io;
         SCH_SHEET* sheet = io.LoadSchematicFile( aSource, &schematic );
@@ -860,6 +878,7 @@ BOOST_AUTO_TEST_CASE( DesignBlockConvertsOfficialSchematicAndReopensNativeMember
     BOOST_CHECK_EQUAL( KI_TEST::LoadStringData( source ), before );
 
     // Metadata saves preserve the native document bytes and never revisit the import source.
+    reopened->SetLibId( block.GetLibId() );
     const std::string native = KI_TEST::LoadStringData( reopened->GetSchematicFile() );
     blocks.DesignBlockSave( library, reopened.get() );
     BOOST_CHECK_EQUAL( conversions, 1 );
@@ -922,7 +941,8 @@ private:
 } // namespace
 
 
-BOOST_AUTO_TEST_CASE( LegacyRescueRejectsPersistentOutputAndRestoresUnqualifiedIds )
+BOOST_FIXTURE_TEST_CASE( LegacyRescueRejectsPersistentOutputAndRestoresUnqualifiedIds,
+                         KEMI_PERSISTENT_SCHEMATIC_FIXTURE )
 {
     for( bool existingLibrary : { false, true } )
     {
@@ -962,7 +982,8 @@ BOOST_AUTO_TEST_CASE( LegacyRescueRejectsPersistentOutputAndRestoresUnqualifiedI
 
 BOOST_AUTO_TEST_CASE( RescueMigratesOfficialLibraryAndRollsBackFailures )
 {
-    for( const wxString& scenario : { wxS( "success" ), wxS( "collision" ), wxS( "table-failure" ) } )
+    for( const wxString& scenario : { wxS( "success" ), wxS( "collision" ), wxS( "table-failure" ),
+                                     wxS( "unreadable-library" ) } )
     {
         BOOST_TEST_CONTEXT( scenario )
         {
@@ -984,7 +1005,7 @@ BOOST_AUTO_TEST_CASE( RescueMigratesOfficialLibraryAndRollsBackFailures )
                                             wxConvUTF8 ) );
             }
 
-            const std::string sourceBefore = KI_TEST::LoadStringData( official );
+            std::string sourceBefore = KI_TEST::LoadStringData( official );
             const std::string tableBefore = KI_TEST::LoadStringData( tablePath );
             LIBRARY_MANAGER& manager = Pgm().GetLibraryManager();
             manager.LoadProjectTables( project.DirStr(), { LIBRARY_TABLE_TYPE::SYMBOL } );
@@ -1015,6 +1036,14 @@ BOOST_AUTO_TEST_CASE( RescueMigratesOfficialLibraryAndRollsBackFailures )
                 BOOST_REQUIRE( table );
                 ( *table )->SetPath( wxFileName( project.DirStr() + wxFILE_SEP_PATH + wxS( "missing" ),
                                                  wxS( "sym-lib-table" ) ).GetFullPath() );
+            }
+            else if( scenario == wxS( "unreadable-library" ) )
+            {
+                wxFFile corrupt( official, wxS( "wb" ) );
+                BOOST_REQUIRE( corrupt.IsOpened() );
+                BOOST_REQUIRE( corrupt.Write( wxS( "invalid library" ), wxConvUTF8 ) );
+                BOOST_REQUIRE( corrupt.Close() );
+                sourceBefore = KI_TEST::LoadStringData( official );
             }
 
             AUTOMATIC_TEST_RESCUER rescuer( project.Project(), schematic, cached );
@@ -1047,6 +1076,8 @@ BOOST_AUTO_TEST_CASE( RescueMigratesOfficialLibraryAndRollsBackFailures )
 
                 if( scenario == wxS( "collision" ) )
                     BOOST_CHECK_EQUAL( KI_TEST::LoadStringData( native ), "unrelated native target" );
+                else if( scenario == wxS( "unreadable-library" ) )
+                    BOOST_CHECK( !wxFileExists( native ) );
                 else if( scenario == wxS( "table-failure" ) )
                 {
                     BOOST_CHECK( !wxFileExists( native ) );

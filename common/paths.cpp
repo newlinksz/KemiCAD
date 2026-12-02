@@ -28,6 +28,7 @@
 #include <paths.h>
 #include <config.h>
 #include <build_version.h>
+#include <kemi_brand_paths.h>
 #include <macros.h>
 #include <wx_filename.h>
 
@@ -36,13 +37,13 @@ void PATHS::getUserDocumentPath( wxFileName& aPath )
 {
     wxString envPath;
 
-    if( wxGetEnv( wxT( "KICAD_DOCUMENTS_HOME" ), &envPath ) )
+    if( wxGetEnv( KEMI_BRAND_PATHS::ENV_DOCUMENTS_HOME, &envPath ) && !envPath.IsEmpty() )
         aPath.AssignDir( envPath );
     else
         aPath.AssignDir( KIPLATFORM::ENV::GetDocumentsPath() );
 
-    aPath.AppendDir( KICAD_PATH_STR );
-    aPath.AppendDir( GetMajorMinorVersion().ToStdString() );
+    aPath.AppendDir( KEMI_BRAND_PATHS::DOCUMENTS_DIR_NAME );
+    aPath.AppendDir( KEMI_CONFIG_VERSION );
 }
 
 
@@ -426,15 +427,13 @@ wxString PATHS::GetUserCachePath()
 
     tmp.AssignDir( KIPLATFORM::ENV::GetUserCachePath() );
 
-    // Use KICAD_CACHE_HOME to allow the user to force a specific cache path.
-    if( wxGetEnv( wxT( "KICAD_CACHE_HOME" ), &envPath ) && !envPath.IsEmpty() )
+    if( wxGetEnv( KEMI_BRAND_PATHS::ENV_CACHE_HOME, &envPath ) && !envPath.IsEmpty() )
     {
-        // Override the assignment above with KICAD_CACHE_HOME
         tmp.AssignDir( envPath );
     }
 
-    tmp.AppendDir( KICAD_PATH_STR );
-    tmp.AppendDir( GetMajorMinorVersion().ToStdString() );
+    tmp.AppendDir( KEMI_BRAND_PATHS::CACHE_DIR_NAME );
+    tmp.AppendDir( KEMI_CONFIG_VERSION );
 
     return tmp.GetPathWithSep();
 }
@@ -601,20 +600,19 @@ wxString PATHS::CalculateUserSettingsPath( bool aIncludeVer, bool aUseEnv )
     // http://docs.wxwidgets.org/3.0/classwx_standard_paths.html#a7c7cf595d94d29147360d031647476b0
 
     wxString envstr;
-    if( aUseEnv && wxGetEnv( wxT( "KICAD_CONFIG_HOME" ), &envstr ) && !envstr.IsEmpty() )
+    if( aUseEnv && wxGetEnv( KEMI_BRAND_PATHS::ENV_CONFIG_HOME, &envstr ) && !envstr.IsEmpty() )
     {
-        // Override the assignment above with KICAD_CONFIG_HOME
         cfgpath.AssignDir( envstr );
     }
     else
     {
         cfgpath.AssignDir( KIPLATFORM::ENV::GetUserConfigPath() );
 
-        cfgpath.AppendDir( TO_STR( KICAD_CONFIG_DIR ) );
+        cfgpath.AppendDir( KEMI_BRAND_PATHS::CONFIG_DIR_NAME );
     }
 
     if( aIncludeVer )
-        cfgpath.AppendDir( GetMajorMinorVersion().ToStdString() );
+        cfgpath.AppendDir( KEMI_CONFIG_VERSION );
 
     return cfgpath.GetPath();
 }

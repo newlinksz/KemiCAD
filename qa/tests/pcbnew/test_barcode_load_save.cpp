@@ -96,7 +96,7 @@ BOOST_AUTO_TEST_CASE( BarcodeFootprintWriteRead )
     // temp directory rather than littering (and reading stray files from) the system temp root.
     KI_TEST::SCOPED_TEMP_DIR    tempLib( "kicad_qa_barcode_roundtrip" );
     const std::filesystem::path libPath = tempLib.CreateChildDir( "barcode_roundtrip.pretty" );
-    const std::filesystem::path savePath = libPath / "barcode_roundtrip.kicad_mod";
+    const std::filesystem::path savePath = libPath / "barcode_roundtrip.kemi_mod";
 
     KI_TEST::DumpFootprintToFile( footprint, savePath );
     std::unique_ptr<FOOTPRINT> footprint2 = KI_TEST::ReadFootprintFromFile( savePath );

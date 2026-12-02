@@ -94,7 +94,7 @@ BOOST_AUTO_TEST_CASE( FootprintLineEndingsRoundTrip )
 
     KI_TEST::SCOPED_TEMP_DIR    tempLib( "kicad_qa_fp_line_ending_io" );
     const std::filesystem::path libPath = tempLib.CreateChildDir( "line_ending_roundtrip.pretty" );
-    const std::filesystem::path savePath = libPath / "line_ending_roundtrip.kicad_mod";
+    const std::filesystem::path savePath = libPath / "line_ending_roundtrip.kemi_mod";
 
     KI_TEST::DumpFootprintToFile( footprint, savePath );
     std::unique_ptr<FOOTPRINT> loadedFootprint = KI_TEST::ReadFootprintFromFile( savePath );
@@ -130,7 +130,7 @@ BOOST_AUTO_TEST_CASE( FootprintLineEndingEqualLengthWidthRoundTrip )
     KI_TEST::SCOPED_TEMP_DIR    tempLib( "kicad_qa_fp_line_ending_equal_size_io" );
     const std::filesystem::path libPath =
             tempLib.CreateChildDir( "line_ending_equal_size.pretty" );
-    const std::filesystem::path savePath = libPath / "line_ending_equal_size.kicad_mod";
+    const std::filesystem::path savePath = libPath / "line_ending_equal_size.kemi_mod";
 
     KI_TEST::DumpFootprintToFile( footprint, savePath );
     std::unique_ptr<FOOTPRINT> loadedFootprint = KI_TEST::ReadFootprintFromFile( savePath );

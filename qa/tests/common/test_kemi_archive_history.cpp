@@ -123,6 +123,41 @@ struct KEMI_ARCHIVE_HISTORY_FIXTURE
         projectDirectory = directory.CreateChildDirStr( wxS( "project" ) );
     }
 
+    // Seed a pre-Kemi input history without asking the current writer to emit official files.
+    void seedLegacyHistory()
+    {
+        git_repository* rawRepo = nullptr;
+        const wxString root = childPath( projectDirectory, wxS( ".history" ) );
+        BOOST_REQUIRE_EQUAL( git_repository_init( &rawRepo, root.utf8_str().data(), 0 ), 0 );
+        std::unique_ptr<git_repository, decltype( &git_repository_free )> repo( rawRepo, git_repository_free );
+        git_index* rawIndex = nullptr;
+        BOOST_REQUIRE_EQUAL( git_repository_index( &rawIndex, repo.get() ), 0 );
+        std::unique_ptr<git_index, decltype( &git_index_free )> index( rawIndex, git_index_free );
+        for( const auto& file : std::filesystem::directory_iterator( ToFsPath( projectDirectory ) ) )
+        {
+            if( !file.is_regular_file() )
+                continue;
+            const std::string name = file.path().filename().generic_string();
+            const std::string content = KI_TEST::LoadStringData( FromFsPath( file.path() ) );
+            git_index_entry entry = {};
+            entry.mode = GIT_FILEMODE_BLOB;
+            entry.path = name.c_str();
+            BOOST_REQUIRE_EQUAL( git_index_add_from_buffer( index.get(), &entry, content.data(), content.size() ), 0 );
+        }
+        BOOST_REQUIRE_EQUAL( git_index_write( index.get() ), 0 );
+        git_oid treeOid;
+        BOOST_REQUIRE_EQUAL( git_index_write_tree( &treeOid, index.get() ), 0 );
+        git_tree* rawTree = nullptr;
+        BOOST_REQUIRE_EQUAL( git_tree_lookup( &rawTree, repo.get(), &treeOid ), 0 );
+        std::unique_ptr<git_tree, decltype( &git_tree_free )> tree( rawTree, git_tree_free );
+        git_signature* rawSignature = nullptr;
+        BOOST_REQUIRE_EQUAL( git_signature_now( &rawSignature, "QA", "qa@example.invalid" ), 0 );
+        std::unique_ptr<git_signature, decltype( &git_signature_free )> signature( rawSignature, git_signature_free );
+        git_oid commit;
+        BOOST_REQUIRE_EQUAL( git_commit_create( &commit, repo.get(), "HEAD", signature.get(),
+                signature.get(), nullptr, "Legacy input fixture", tree.get(), 0, nullptr ), 0 );
+    }
+
     std::map<wxString, std::string> createNativeProject()
     {
         std::map<wxString, std::string> documents;
@@ -291,7 +326,7 @@ BOOST_AUTO_TEST_CASE( NativeProjectRejectsOfficialHistoryRestore )
     writeDocument( oldProject, "old project\n" );
     writeDocument( childPath( projectDirectory, wxS( "old.kicad_pcb" ) ), "old board\n" );
     LOCAL_HISTORY history;
-    BOOST_REQUIRE( history.CommitFullProjectSnapshot( projectDirectory, wxS( "Before conversion" ) ) );
+    seedLegacyHistory();
     const wxString hash = history.GetHeadHash( projectDirectory );
     BOOST_REQUIRE( !hash.IsEmpty() );
     createNativeProject();
@@ -545,7 +580,7 @@ BOOST_AUTO_TEST_CASE( MixedNativeHistoryRejectsExtractionWithoutNativeDiskFiles 
     SCOPED_HISTORY_SETTINGS settings;
     writeDocument( childPath( projectDirectory, wxS( "main.kicad_pro" ) ), "official project\n" );
     LOCAL_HISTORY history;
-    BOOST_REQUIRE( history.CommitFullProjectSnapshot( projectDirectory, wxS( "Before conversion" ) ) );
+    seedLegacyHistory();
 
     git_repository* rawRepo = nullptr;
     const wxString historyRoot = childPath( projectDirectory, wxS( ".history" ) );
@@ -590,7 +625,7 @@ BOOST_AUTO_TEST_CASE( FirstNativeHistoryBatchDropsInheritedOfficialEntries )
     const wxString original = childPath( projectDirectory, wxS( "main.kicad_pro" ) );
     writeDocument( original, "retained project\n" );
     LOCAL_HISTORY history;
-    BOOST_REQUIRE( history.CommitFullProjectSnapshot( projectDirectory, wxS( "Before conversion" ) ) );
+    seedLegacyHistory();
     const wxString oldHash = history.GetHeadHash( projectDirectory );
     HISTORY_FILE_DATA native;
     native.relativePath = wxS( "main.kemi_sch" );

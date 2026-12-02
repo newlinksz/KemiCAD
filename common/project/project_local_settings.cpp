@@ -29,6 +29,7 @@
 #include <settings/json_settings_internals.h>
 #include <settings/parameters.h>
 #include <wx/filename.h>
+#include <wx/log.h>
 
 const int projectLocalSettingsVersion = 7;
 

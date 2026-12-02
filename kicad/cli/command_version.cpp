@@ -21,6 +21,9 @@
 #include "command_version.h"
 #include <brand.h>
 #include <cli/exit_codes.h>
+#include <paths.h>
+#include <json_common.h>
+#include <wx/filename.h>
 #include <wx/crt.h>
 #include <build_version.h>
 
@@ -71,6 +74,21 @@ int CLI::VERSION_COMMAND::doPerform( KIWAY& aKiway )
     {
         wxString msg_version = GetVersionInfoData( wxS( "KemiCAD CLI" ) );
         wxPrintf( "%s\n", msg_version );
+
+        // This describes foreign EDA project import, not legacy .kicad_pro migration.
+        wxPrintf( wxS( "KemiCAD-Capabilities: env=kemicad-1;save=kemi-only-1;import=eda-project-1\n" ) );
+
+        wxFileName documents;
+        documents.AssignDir( PATHS::GetDefaultUserProjectsPath() );
+        documents.RemoveLastDir();
+
+        nlohmann::json paths = {
+            { "config", PATHS::GetUserSettingsPath().ToStdString( wxConvUTF8 ) },
+            { "documents", documents.GetPath().ToStdString( wxConvUTF8 ) },
+            { "cache", PATHS::GetUserCachePath().ToStdString( wxConvUTF8 ) }
+        };
+
+        wxPrintf( wxS( "KemiCAD-Paths: %s\n" ), wxString::FromUTF8( paths.dump() ) );
     }
     else
     {

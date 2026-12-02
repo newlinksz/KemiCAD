@@ -333,7 +333,7 @@ BOOST_AUTO_TEST_CASE( DrawingSheetSave_PropagatesCommitFailure )
     model.SetEmptyLayout();
 
     KI_TEST::SCOPED_TEMP_DIR tempDir( wxT( "kicad-atomicsave-wks-commitfail" ) );
-    const wxString target = tempDir.PathStr() + wxFileName::GetPathSeparator() + wxT( "target" );
+    const wxString target = tempDir.PathStr() + wxFileName::GetPathSeparator() + wxT( "target.kemi_wks" );
     BOOST_REQUIRE( wxFileName::Mkdir( target, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL ) );
 
     BOOST_REQUIRE_THROW( model.Save( target ), IO_ERROR );

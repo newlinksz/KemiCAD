@@ -843,6 +843,12 @@ BOOST_FIXTURE_TEST_CASE( SaveOfficialDocumentUpdatesIdentity, API_SERVER_E2E_FIX
                 wxFileName source( aSource );
                 wxString sourceCopy = tempDir.ChildPathStr( source.GetFullName().ToStdString() );
                 BOOST_REQUIRE( wxCopyFile( aSource, sourceCopy, true ) );
+                if( aType == types::DOCTYPE_SCHEMATIC )
+                {
+                    const wxString child = wxS( "erc_test_dynamic_power_symbol_subsheet.kicad_sch" );
+                    BOOST_REQUIRE( wxCopyFile( wxFileName( source.GetPath(), child ).GetFullPath(),
+                                              tempDir.ChildPathStr( child ), true ) );
+                }
                 const std::string sourceBefore = KI_TEST::LoadStringData( sourceCopy );
 
                 wxFileName nativeFile( sourceCopy );
@@ -921,6 +927,12 @@ BOOST_FIXTURE_TEST_CASE( SaveDocumentAs, API_SERVER_E2E_FIXTURE )
 
             wxString sourceCopy = tempDir.ChildPathStr( aSourceName );
             BOOST_REQUIRE( wxCopyFile( aSourcePath, sourceCopy, true ) );
+            if( aType == kiapi::common::types::DOCTYPE_SCHEMATIC )
+            {
+                const wxString child = wxS( "erc_test_dynamic_power_symbol_subsheet.kicad_sch" );
+                BOOST_REQUIRE( wxCopyFile( wxFileName( wxFileName( aSourcePath ).GetPath(), child ).GetFullPath(),
+                                          tempDir.ChildPathStr( child ), true ) );
+            }
 
             kiapi::common::types::DocumentSpecifier document;
 

@@ -3014,6 +3014,15 @@ TOOL_ACTION PCB_ACTIONS::zoneUnfillAll( TOOL_ACTION_ARGS()
         .Icon( BITMAPS::zone_unfill ) );
 
 
+// AUTOROUTE_TOOL (KemiCAD, licensed feature "autoroute")
+//
+TOOL_ACTION PCB_ACTIONS::autorouteBoard( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.Autorouter.autorouteBoard" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Auto-Route Board" ) )
+        .Tooltip( _( "Route the board with the licensed auto-router" ) ) );
+
+
 // AUTOPLACER_TOOL
 //
 TOOL_ACTION PCB_ACTIONS::autoplaceSelectedComponents( TOOL_ACTION_ARGS()

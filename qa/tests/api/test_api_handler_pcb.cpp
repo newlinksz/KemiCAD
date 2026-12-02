@@ -346,6 +346,8 @@ BOOST_AUTO_TEST_CASE( RevertDocumentWithoutCommitPassesGuard )
 BOOST_AUTO_TEST_CASE( SaveCopyUsesNativeTargetsAndHonorsOverwrite )
 {
     BOARD* board = loadBoard( wxS( "issue5830" ) );
+    board->SetFileName( wxString::FromUTF8( KI_TEST::GetPcbnewTestDataDir() )
+                       + wxS( "issue5830.kicad_pcb" ) );
     const wxString source = board->GetFileName();
     const std::string original = KI_TEST::LoadStringData( source );
     KI_TEST::SCOPED_TEMP_DIR output( wxS( "api-pcb-native-copy" ) );
@@ -482,7 +484,7 @@ BOOST_AUTO_TEST_CASE( PcbCopyRejectsOfficialProjectBeforeWritingBoard )
     {
         wxFFile file( source, wxS( "wb" ) );
         BOOST_REQUIRE( file.IsOpened() );
-        BOOST_REQUIRE( file.Write( wxS( "{}" ), wxConvUTF8 ) );
+        BOOST_REQUIRE( file.Write( wxS( "{\"meta\":{\"version\":3}}" ), wxConvUTF8 ) );
     }
 
     SETTINGS_MANAGER settings;
@@ -506,5 +508,5 @@ BOOST_AUTO_TEST_CASE( PcbCopyRejectsOfficialProjectBeforeWritingBoard )
     BOOST_CHECK_EQUAL( result.error().status(), kiapi::common::AS_INTERNAL_ERROR );
     BOOST_CHECK( !wxFileExists( directory.ChildPathStr( wxS( "copy.kemi_pcb" ) ) ) );
     BOOST_CHECK( !wxFileExists( directory.ChildPathStr( wxS( "copy.kemi_pro" ) ) ) );
-    BOOST_CHECK_EQUAL( KI_TEST::LoadStringData( source ), "{}" );
+    BOOST_CHECK_EQUAL( KI_TEST::LoadStringData( source ), "{\"meta\":{\"version\":3}}" );
 }

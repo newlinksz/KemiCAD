@@ -24,14 +24,14 @@
 #define BRAND_NAME_W wxS( "KemiCAD" )
 #define BRAND_DEFAULT_LANGUAGE wxLANGUAGE_CHINESE_SIMPLIFIED
 /*
- * KemiCAD 1.0.2 = based on KiCad <KICAD_VERSION_FULL>.
+ * KemiCAD 1.0.3 = based on KiCad <KICAD_VERSION_FULL>.
  * The internal KiCad version stays unchanged for file formats and compatibility.
  */
-#define BRAND_VERSION "1.0.2"
+#define BRAND_VERSION "1.0.3"
 #define BRAND_CONFIG_VERSION "1.0"
-#define BRAND_VERSION_W wxS( "1.0.2" )
-#define BRAND_RC_VER 1,0,2,0
-#define BRAND_RC_VER_STR "1.0.2"
+#define BRAND_VERSION_W wxS( "1.0.3" )
+#define BRAND_RC_VER 1,0,3,0
+#define BRAND_RC_VER_STR "1.0.3"
 
 #ifndef RC_INVOKED // rc.exe cannot parse UTF-8 literals
 #define BRAND_BASED_ON "基于 KiCad 开源软件"

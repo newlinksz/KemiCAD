@@ -398,18 +398,23 @@ BOOST_AUTO_TEST_CASE( GitMergeDriverWritesNativeBlobsAndRejectsOfficialIdentity 
 {
     TEMP_DIR dir;
     CLI_FIXTURES fixtures( dir );
-    for( const auto& item : { std::make_pair( wxS( "pcb" ), fixtures.pcbA ),
-                             std::make_pair( wxS( "sch" ), fixtures.schA ),
-                             std::make_pair( wxS( "sym" ), fixtures.symA ),
-                             std::make_pair( wxS( "fp" ), fixtures.fpB + wxFILE_SEP_PATH
-                                                        + wxS( "VisualDiff.kicad_mod" ) ) } )
+    const std::vector<std::pair<wxString, wxString>> inputs = {
+        { wxS( "pcb" ), fixtures.pcbA },
+        { wxS( "sch" ), fixtures.schA },
+        { wxS( "sym" ), fixtures.symA },
+        { wxS( "fp" ), fixtures.fpB + wxFILE_SEP_PATH + wxS( "VisualDiff.kicad_mod" ) }
+    };
+
+    for( const auto& item : inputs )
     {
-        const wxString extension = item.first == wxS( "fp" ) ? wxS( "mod" ) : item.first;
+        const wxString extension = item.first == wxS( "fp" ) ? wxString( wxS( "mod" ) ) : item.first;
         const wxString output = dir.Path( wxS( "merged.kemi_" ) + extension );
         const std::string before = KI_TEST::LoadStringData( item.second );
         COMMAND_RESULT result = runCli( { wxS( "git-mergedriver" ), wxS( "--kind" ), item.first,
                 item.second, item.second, item.second, wxS( "--output" ), output } );
-        BOOST_CHECK_MESSAGE( result.exitCode == 0, result.error );
+        BOOST_CHECK_MESSAGE( result.exitCode == 0,
+                item.first << ": exit " << result.exitCode << "\n"
+                           << result.output << "\n" << result.error );
         BOOST_REQUIRE( wxFileExists( output ) );
         BOOST_CHECK( KI_TEST::LoadStringData( output ).starts_with( "(kemi_" ) );
         BOOST_CHECK_EQUAL( KI_TEST::LoadStringData( item.second ), before );

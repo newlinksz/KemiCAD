@@ -139,7 +139,8 @@ BOOST_AUTO_TEST_CASE( NativeDesignBlockMembersCopyWithoutChangingBytes )
 
     for( DOC doc : { DOC::SCHEMATIC, DOC::PCB } )
     {
-        const wxString source = directory.ChildPathStr( wxS( "source." ) + KEMI_FORMAT::Ext( doc, FLAVOR::KEMI ) );
+        const wxString source = directory.ChildPathStr(
+                wxS( "source." ) + wxString::FromUTF8( KEMI_FORMAT::Ext( doc, FLAVOR::KEMI ) ) );
         const std::string bytes = "(" + KEMI_FORMAT::RootToken( doc, FLAVOR::KEMI ) + " (format_version 1))\n";
         wxFFile file( source, wxS( "wb" ) );
         BOOST_REQUIRE( file.IsOpened() );

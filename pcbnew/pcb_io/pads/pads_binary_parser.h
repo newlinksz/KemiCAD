@@ -437,6 +437,10 @@ private:
     // Part index -> zero-based alternate decal selector from the NEXT placement record @+17.
     std::map<size_t, uint8_t> m_partDecalAlternate;
 
+    // Part index -> decal-name-table index from the NEXT placement record @+8 (v0x2023+),
+    // which also selects part-local decal copies; preferred over the parttype chain.
+    std::map<size_t, uint32_t> m_partDecalDirect;
+
     // Part index -> direct decal index for v0x2021, which carries no parttype layer; the decal
     // is selected from the NEXT 96 B placement record's @+56 field. Indexes m_decalNameTable.
     std::map<size_t, uint32_t> m_partDecalIndex;

@@ -659,6 +659,7 @@ public:
     static TOOL_ACTION getAndPlace;
 
     static TOOL_ACTION autoplaceOffboardComponents;
+    static TOOL_ACTION autorouteBoard;
     static TOOL_ACTION autoplaceSelectedComponents;
 
     // convert tool

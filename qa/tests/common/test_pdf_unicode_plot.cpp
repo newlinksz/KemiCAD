@@ -441,7 +441,7 @@ BOOST_AUTO_TEST_CASE( PlotOutlineFontEmbedding )
         wxString cmd = wxString::Format( wxT("pdftoppm -r 72 -singlefile -png \"%s\" \"%s\""),
                                          pdfPath, rasterBase );
 
-        int ret = wxExecute( cmd, wxEXEC_SYNC );
+        int ret = wxExecute( cmd, wxEXEC_SYNC | wxEXEC_HIDE_CONSOLE );
 
         if( ret == 0 )
         {

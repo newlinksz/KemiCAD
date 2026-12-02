@@ -3273,7 +3273,7 @@ void ORCAD_CONVERTER::placePowerSymbol( ORCAD_RAW_PAGE& aPage, const ORCAD_GRAPH
     std::string net = canonicalGlobalNetName( aNet );
 
     // Capture power names ignore case; occurrence-specific names must still remain distinct.
-    if( !OrcadIEquals( net, aNet ) )
+    if( !OrcadIEquals( net, aNet ) && !m_mergedPowerNames.count( OrcadLower( aNet ) ) )
         net = aNet;
 
     std::string libname = powerLibFor( aInst.name, net );
@@ -3525,8 +3525,9 @@ void ORCAD_CONVERTER::placeSymbolFields( SCH_SYMBOL* aSymbol, const ORCAD_PLACED
         text->SetTextSize( aField->GetTextSize() );
         applyFont( text, fontId, templateFont );
         text->SetTextColor( OrcadColor( aDisplay.color ) );
-        text->SetTextAngle( ( aDisplay.rotation & 1 ) ? ANGLE_VERTICAL : ANGLE_HORIZONTAL );
-        text->SetHorizJustify( GR_TEXT_H_ALIGN_LEFT );
+        bool vertical = ( aDisplay.rotation & 1 ) != 0;
+        text->SetTextAngle( vertical ? ANGLE_VERTICAL : ANGLE_HORIZONTAL );
+        text->SetHorizJustify( vertical ? GR_TEXT_H_ALIGN_RIGHT : GR_TEXT_H_ALIGN_LEFT );
         text->SetVertJustify( GR_TEXT_V_ALIGN_TOP );
         appendPageItem( m_pageItemScreen, text );
         aField->SetVisible( false );
@@ -3829,8 +3830,10 @@ void ORCAD_CONVERTER::applyDisplayProp( SCH_FIELD& aField, const ORCAD_DISPLAY_P
     applyFont( &aField, fontId, templateFont );
     aField.SetTextColor( OrcadColor( aDisplay.color ) );
 
-    // Effective justification reads the rendered box, so it must follow every geometry setter
-    aField.SetEffectiveHorizJustify( GR_TEXT_H_ALIGN_LEFT );
+    // Effective justification reads the rendered box, so it must follow every geometry setter.
+    // OrCAD anchors every display prop at the top-left of its screen box; for 90-deg vertical
+    // text (reading bottom-to-top), anchoring the top edge requires RIGHT horizontal justify.
+    aField.SetEffectiveHorizJustify( vertical ? GR_TEXT_H_ALIGN_RIGHT : GR_TEXT_H_ALIGN_LEFT );
     aField.SetEffectiveVertJustify( GR_TEXT_V_ALIGN_TOP );
 
     if( aApplyVisibility )

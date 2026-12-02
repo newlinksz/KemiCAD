@@ -21,6 +21,8 @@
 #include <pcbnew_utils/board_file_utils.h>
 #include <qa_utils/wx_utils/unit_test_utils.h>
 #include <qa_utils/file_utils.h>
+#include <wx/ffile.h>
+#include <wx/filename.h>
 
 #include <pcb_io/pads/pcb_io_pads.h>
 #include <pcb_io/pads/pads_parser.h>
@@ -2686,6 +2688,167 @@ BOOST_AUTO_TEST_CASE( Issue25274_IndirectDecalGeometry )
     {
         BOOST_CHECK_SMALL( std::abs( std::abs( offset.x ) - pcbIUScale.mmToIU( 0.41 ) ), tolerance );
         BOOST_CHECK_SMALL( std::abs( std::abs( offset.y ) - pcbIUScale.mmToIU( 0.335 ) ), tolerance );
+    }
+}
+
+
+/**
+ * When a PADS PCB defines zero BOARD outline records, a unique closed level-0 (All Layers)
+ * 2D line polygon enclosing placed parts/copper is promoted to Edge.Cuts, while internal
+ * tiny closed cutouts/circles and open helper lines stay on Dwgs.User; ambiguous multiple
+ * enclosing frames or non-enclosing multi-board shapes are NOT promoted.
+ */
+BOOST_AUTO_TEST_CASE( Level0ClosedOutlineFallbackGate )
+{
+    auto importSyntheticAsc = []( const std::string& aContent, const wxString& aTag ) -> std::unique_ptr<BOARD>
+    {
+        wxString tempBase = wxFileName::CreateTempFileName( wxS( "kicad_pads_l0_" ) + aTag );
+        wxRemoveFile( tempBase );
+        wxString tempPath = tempBase + wxS( ".asc" );
+
+        {
+            wxFFile file( tempPath, wxS( "wb" ) );
+            BOOST_REQUIRE( file.IsOpened() );
+            BOOST_REQUIRE_EQUAL( file.Write( aContent.data(), aContent.size() ), aContent.size() );
+        }
+
+        PCB_IO_PADS            plugin;
+        std::unique_ptr<BOARD> board = plugin.LoadBoard( tempPath, nullptr, nullptr );
+        wxRemoveFile( tempPath );
+        return board;
+    };
+
+    const std::string headerAndParts =
+            "!PADS-POWERPCB-V9.5-METRIC! DESIGN DATABASE ASCII FILE 1.0\n"
+            "*PCB*        GENERAL PARAMETERS OF THE PCB DESIGN\n"
+            "UNITS        1               2=Inches 1=Metric 0=Mils\n"
+            "MAXIMUMLAYER 2\n"
+            "*PARTDECAL*  ITEMS\n"
+            "R0402 M 0 0 0 2 1 0 0\n"
+            "T-0.5 0 -0.5 0 1\n"
+            "T0.5 0 0.5 0 2\n"
+            "PAD 0 3\n"
+            "-2 0.6 RF 0 0.6 0\n"
+            "0 0 R\n"
+            "-1 0 R\n"
+            "*PARTTYPE*   ITEMS\n"
+            "R0402 R0402 I RES 0 0 0 0 N\n"
+            "*PART*       ITEMS\n"
+            "R1 R0402 10 20 0 U N 0 0 0 0 0\n"
+            "R2 R0402 40 30 0 U N 0 0 0 0 0\n";
+
+    // Case 1: Unique enclosing level-0 closed 2D line + tiny internal cutout rect + circle + open helper
+    {
+        const std::string asc =
+                headerAndParts +
+                "*LINES*      LINES ITEMS\n"
+                "DRW_MAIN LINES 0 0 1 0\n"
+                "CLOSED 5 0.15 0 0\n"
+                "0 0\n"
+                "50 0\n"
+                "50 40\n"
+                "0 40\n"
+                "0 0\n"
+                "DRW_SLOT LINES 0 0 2 0\n"
+                "CLOSED 5 0.1 0 0\n"
+                "20 15\n"
+                "21.6 15\n"
+                "21.6 19.2\n"
+                "20 19.2\n"
+                "20 15\n"
+                "CIRCLE 2 0.1 0 0\n"
+                "22 16\n"
+                "22.5 16\n"
+                "DRW_OPEN LINES 0 0 1 0\n"
+                "OPEN 2 0.1 0 0\n"
+                "-5 0\n"
+                "-5 40\n"
+                "*END*        OF ASCII OUTPUT FILE\n";
+
+        std::unique_ptr<BOARD> board = importSyntheticAsc( asc, wxS( "pos" ) );
+        BOOST_REQUIRE( board != nullptr );
+
+        int edgeCount = 0;
+        int dwgsCount = 0;
+
+        for( BOARD_ITEM* item : board->Drawings() )
+        {
+            if( item->GetLayer() == Edge_Cuts )
+                edgeCount++;
+            else if( item->GetLayer() == Dwgs_User )
+                dwgsCount++;
+        }
+
+        BOOST_CHECK_EQUAL( edgeCount, 4 );
+        BOOST_CHECK_EQUAL( dwgsCount, 6 ); // 4 rect segs + 1 circle + 1 open line
+        BOX2I bbox = board->GetBoardEdgesBoundingBox();
+        BOOST_CHECK_LE( std::abs( bbox.GetWidth() - pcbIUScale.mmToIU( 50.0 ) ),
+                        static_cast<int64_t>( pcbIUScale.mmToIU( 0.5 ) ) );
+        BOOST_CHECK_LE( std::abs( bbox.GetHeight() - pcbIUScale.mmToIU( 40.0 ) ),
+                        static_cast<int64_t>( pcbIUScale.mmToIU( 0.5 ) ) );
+    }
+
+    // Case 2: Ambiguous two enclosing level-0 closed frames -> 0 Edge.Cuts
+    {
+        const std::string asc =
+                headerAndParts +
+                "*LINES*      LINES ITEMS\n"
+                "DRW_INNER LINES 0 0 1 0\n"
+                "CLOSED 5 0.15 0 0\n"
+                "0 0\n"
+                "50 0\n"
+                "50 40\n"
+                "0 40\n"
+                "0 0\n"
+                "DRW_OUTER LINES 0 0 1 0\n"
+                "CLOSED 5 0.15 0 0\n"
+                "-10 -10\n"
+                "60 -10\n"
+                "60 50\n"
+                "-10 50\n"
+                "-10 -10\n"
+                "*END*        OF ASCII OUTPUT FILE\n";
+
+        std::unique_ptr<BOARD> board = importSyntheticAsc( asc, wxS( "ambig" ) );
+        BOOST_REQUIRE( board != nullptr );
+
+        int edgeCount = 0;
+
+        for( BOARD_ITEM* item : board->Drawings() )
+        {
+            if( item->GetLayer() == Edge_Cuts )
+                edgeCount++;
+        }
+
+        BOOST_CHECK_EQUAL( edgeCount, 0 );
+    }
+
+    // Case 3: Non-enclosing level-0 closed polygon (only R1 inside, R2 far outside) -> 0 Edge.Cuts
+    {
+        const std::string asc =
+                headerAndParts +
+                "*LINES*      LINES ITEMS\n"
+                "DRW_HALF LINES 0 0 1 0\n"
+                "CLOSED 5 0.15 0 0\n"
+                "0 0\n"
+                "20 0\n"
+                "20 40\n"
+                "0 40\n"
+                "0 0\n"
+                "*END*        OF ASCII OUTPUT FILE\n";
+
+        std::unique_ptr<BOARD> board = importSyntheticAsc( asc, wxS( "half" ) );
+        BOOST_REQUIRE( board != nullptr );
+
+        int edgeCount = 0;
+
+        for( BOARD_ITEM* item : board->Drawings() )
+        {
+            if( item->GetLayer() == Edge_Cuts )
+                edgeCount++;
+        }
+
+        BOOST_CHECK_EQUAL( edgeCount, 0 );
     }
 }
 

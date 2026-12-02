@@ -20,6 +20,7 @@
 #include <memory>
 
 #include <boost/test/unit_test.hpp>
+#include <qa_utils/wx_utils/unit_test_utils.h>
 
 #include <api/api_handler_sch.h>
 #include <api/api_handler_symbol.h>

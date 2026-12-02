@@ -492,6 +492,8 @@ BOOST_AUTO_TEST_CASE( EditorRoundTripKeepsFileUuids )
             };
 
     const std::set<std::string> before = fileUuids( target );
+    const wxString targetPath( target.wstring() );
+    const std::string sourceBytes = KI_TEST::LoadStringData( targetPath );
 
     LIBRARY_MANAGER manager;
     manager.LoadProjectTables( tmpTable.PathStr(), { LIBRARY_TABLE_TYPE::FOOTPRINT } );
@@ -507,7 +509,11 @@ BOOST_AUTO_TEST_CASE( EditorRoundTripKeepsFileUuids )
 
     BOOST_REQUIRE( adapter.SaveFootprint( nickname, edited.get() ) == FOOTPRINT_LIBRARY_ADAPTER::SAVE_OK );
 
-    const std::set<std::string> after = fileUuids( target );
+    // Native saving creates a .kemi_mod sibling and must leave the official input intact.
+    const std::filesystem::path nativeTarget = libPath / "R_0402_1005Metric.kemi_mod";
+    BOOST_REQUIRE( std::filesystem::exists( nativeTarget ) );
+    BOOST_CHECK( KI_TEST::LoadStringData( targetPath ) == sourceBytes );
+    const std::set<std::string> after = fileUuids( nativeTarget );
 
     std::vector<std::string> common;
     std::set_intersection( before.begin(), before.end(), after.begin(), after.end(),
@@ -517,7 +523,7 @@ BOOST_AUTO_TEST_CASE( EditorRoundTripKeepsFileUuids )
     BOOST_REQUIRE( !before.empty() );
     BOOST_CHECK_EQUAL( after.size() + 1, before.size() );
     BOOST_CHECK_MESSAGE( common.size() == after.size(),
-                         "a load/save round trip through the editor path rewrote UUIDs in the .kicad_mod" );
+                         "a load/save round trip through the editor path rewrote UUIDs in the .kemi_mod" );
 }
 
 

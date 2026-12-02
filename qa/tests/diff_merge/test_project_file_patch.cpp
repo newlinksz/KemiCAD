@@ -26,6 +26,7 @@
 #include <diff_merge/project_file_patch.h>
 #include <kemi_format_profile.h>
 #include <qa_utils/file_utils.h>
+#include <qa_utils/wx_utils/unit_test_utils.h>
 #include <diff_merge/diff_doc_kind.h>
 #include <diff_merge/kicad_diff_types.h>
 

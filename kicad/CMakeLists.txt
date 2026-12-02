@@ -112,6 +112,9 @@ set( KICAD_CLI_SRCS
     cli/command_gerber_convert_png.cpp
     cli/command_gerber_diff.cpp
     cli/command_version.cpp
+    cli/command_pcb_autoroute.cpp
+    cli/kemicad_router_exec.cpp
+    cli/api_handler_autoroute.cpp
 
     jobs_runner.cpp
     )

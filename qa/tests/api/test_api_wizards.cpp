@@ -20,11 +20,14 @@
 
 #include <boost/test/unit_test.hpp>
 #include <wx/filename.h>
+#include <wx/scopeguard.h>
 
 #include <api/api_plugin_manager.h>
 #include <footprint_wizard.h>
 #include <mock_pgm_base.h>
 #include <pcbnew_utils/board_file_utils.h>
+#include <settings/common_settings.h>
+#include <reporter.h>
 
 BOOST_AUTO_TEST_SUITE( ApiWizards )
 
@@ -35,6 +38,18 @@ BOOST_AUTO_TEST_CASE( QueryWizards )
     qaPath.AppendDir( "wizards" );
 
     API_PLUGIN_MANAGER& manager = Pgm().GetPluginManager();
+    COMMON_SETTINGS& settings = *Pgm().GetCommonSettings();
+    wxON_BLOCK_EXIT_SET( settings.m_Api.python_interpreter, settings.m_Api.python_interpreter );
+    wxString interpreter;
+    const bool requireWizards = wxGetEnv( wxS( "KICAD_QA_PYTHON" ), &interpreter );
+
+    if( requireWizards )
+    {
+        BOOST_REQUIRE_MESSAGE( wxFileName::FileExists( interpreter ),
+                               "KICAD_QA_PYTHON must name an existing interpreter" );
+        settings.m_Api.python_interpreter = interpreter;
+    }
+
     manager.ReloadPlugins( qaPath.GetFullPath() );
 
     constexpr int timeoutMs = 10000;
@@ -57,7 +72,10 @@ BOOST_AUTO_TEST_CASE( QueryWizards )
 
     std::vector<const PLUGIN_ACTION*> actions = manager.GetActionsForScope( PLUGIN_ACTION_SCOPE::FOOTPRINT_WIZARD );
 
-    BOOST_TEST_WARN( !actions.empty(), "No available wizards to test with (maybe Python or kicad-python unavailable?); skipping tests" );
+    if( requireWizards )
+        BOOST_REQUIRE_MESSAGE( !actions.empty(), "Configured wizard QA must load at least one wizard" );
+    else
+        BOOST_TEST_WARN( !actions.empty(), "No available wizards to test with (maybe Python or kicad-python unavailable?); skipping tests" );
 
     if( actions.empty() )
         return;
@@ -73,7 +91,9 @@ BOOST_AUTO_TEST_CASE( QueryWizards )
 
             FOOTPRINT_WIZARD wizard;
             wizard.SetIdentifier( action->identifier );
-            BOOST_TEST_REQUIRE( FOOTPRINT_WIZARD_MANAGER::RefreshInfo( &wizard ) );
+            auto reporter = std::make_shared<WX_STRING_REPORTER>();
+            BOOST_REQUIRE_MESSAGE( FOOTPRINT_WIZARD_MANAGER::RefreshInfo( &wizard, reporter ),
+                                   reporter->GetMessages() );
 
             BOOST_TEST_REQUIRE( wizard.Info().meta.identifier.Matches( action->identifier ) );
         }

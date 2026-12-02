@@ -142,7 +142,7 @@ BOOST_AUTO_TEST_CASE( SaveRules )
     rule2->SetRuleCondition( "A.NetClass == 'Signal'" );
     rules.push_back( rule2 );
 
-    wxString filename = "test_rules.dru";
+    wxString filename = "test_rules.kemi_dru";
 
     // We pass nullptr for board, so layers won't be saved, which is fine for this test
     bool result = DRC_RULE_EDITOR_UTILS::SaveRules( filename, rules, nullptr );
@@ -154,6 +154,7 @@ BOOST_AUTO_TEST_CASE( SaveRules )
     file.ReadAll( &content );
 
     // Verify content
+    BOOST_CHECK( content.StartsWith( "(kemi_dru" ) );
     BOOST_CHECK( content.Contains( "(version 2)" ) );
     BOOST_CHECK( content.Contains( "(rule ViaRule" ) );
     BOOST_CHECK( content.Contains( "(constraint via_diameter" ) );

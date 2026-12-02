@@ -25,12 +25,14 @@
 #include <layer_ids.h>
 #include <string_utils.h>
 #include <wx/crt.h>
+#include <wx/utils.h>
 
 #include <macros.h>
 #include <wx/tokenzr.h>
 
 #define ARG_FORMAT "--format"
 #define ARG_ALL_TRACK_ERRORS "--all-track-errors"
+#define ARG_MAX_VIOLATIONS_PER_TYPE "--max-violations-per-type"
 #define ARG_UNITS "--units"
 #define ARG_SEVERITY_ALL "--severity-all"
 #define ARG_SEVERITY_ERROR "--severity-error"
@@ -57,6 +59,12 @@ CLI::PCB_DRC_COMMAND::PCB_DRC_COMMAND() : COMMAND( "drc" )
     m_argParser.add_argument( ARG_ALL_TRACK_ERRORS )
             .help( UTF8STDSTR( _( "Report all errors for each track" ) ) )
             .flag();
+
+    m_argParser.add_argument( ARG_MAX_VIOLATIONS_PER_TYPE )
+            .default_value( 0 )
+            .scan<'i', int>()
+            .help( UTF8STDSTR( _( "Maximum violations per type (500-50000; 0 uses default limits)" ) ) )
+            .metavar( "COUNT" );
 
     m_argParser.add_argument( ARG_PARITY )
             .help( UTF8STDSTR( _( "Test for parity between PCB and schematic" ) ) )
@@ -110,6 +118,13 @@ int CLI::PCB_DRC_COMMAND::doPerform( KIWAY& aKiway )
     drcJob->SetVarOverrides( m_argDefineVars );
     drcJob->m_reportAllTrackErrors = m_argParser.get<bool>( ARG_ALL_TRACK_ERRORS );
     drcJob->m_exitCodeViolations = m_argParser.get<bool>( ARG_EXIT_CODE_VIOLATIONS );
+    const int maxViolationsPerType = m_argParser.get<int>( ARG_MAX_VIOLATIONS_PER_TYPE );
+
+    if( maxViolationsPerType != 0 && ( maxViolationsPerType < 500 || maxViolationsPerType > 50000 ) )
+    {
+        wxFprintf( stderr, _( "Maximum violations per type must be 0 or between 500 and 50000\n" ) );
+        return EXIT_CODES::ERR_ARGS;
+    }
 
     int severity = 0;
     if( m_argParser.get<bool>( ARG_SEVERITY_ALL ) )
@@ -175,6 +190,17 @@ int CLI::PCB_DRC_COMMAND::doPerform( KIWAY& aKiway )
     drcJob->m_parity = m_argParser.get<bool>( ARG_PARITY );
     drcJob->m_refillZones = m_argParser.get<bool>( ARG_ZONE_FILL );
     drcJob->m_saveBoard = m_argParser.get<bool>( ARG_SAVE_BOARD );
+
+    // The CLI and the PCB module run in this process. Scope the limit to this CLI invocation.
+    if( maxViolationsPerType > 0 )
+    {
+        if( !wxSetEnv( wxS( "KEMICAD_DRC_COMPARE_LIMIT" ), wxString::Format( "%d", maxViolationsPerType ) ) )
+            return EXIT_CODES::ERR_ARGS;
+    }
+    else
+    {
+        wxUnsetEnv( wxS( "KEMICAD_DRC_COMPARE_LIMIT" ) );
+    }
 
     int exitCode = aKiway.ProcessJob( KIWAY::FACE_PCB, drcJob.get() );
 

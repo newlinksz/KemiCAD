@@ -30,6 +30,7 @@
 #include <locale_io.h>
 #include <project.h>
 #include <project/project_file.h>
+#include <kemi_format_profile.h>
 #include <schematic.h>
 #include <sch_screen.h>
 #include <sch_sheet.h>
@@ -51,8 +52,17 @@ BOOST_DATA_TEST_CASE( DeletedProjectAliasesStayDeletedWhenLegacySheetsReopen,
         BOOST_REQUIRE( wxCopyFile( source + filename, directory.PathStr() + "/" + filename ) );
     }
 
-    const wxString projectFile = directory.PathStr() + "/hierarchy_aliases.kicad_pro";
+    const wxString projectFile = directory.PathStr() + "/hierarchy_aliases.kemi_pro";
     const wxString schematicFile = directory.PathStr() + "/hierarchy_aliases.kicad_sch";
+    {
+        std::ifstream input( ( directory.PathStr() + "/hierarchy_aliases.kicad_pro" ).ToStdString() );
+        nlohmann::json document = nlohmann::json::parse( input );
+        KEMI_FORMAT::StampJsonMarker( document, KEMI_FORMAT::DOC::PROJECT );
+        std::ofstream output( projectFile.ToStdString() );
+        output << document.dump( 2 );
+        output.close();
+        BOOST_REQUIRE( output.good() );
+    }
 
     if( oldEmptyTable )
     {

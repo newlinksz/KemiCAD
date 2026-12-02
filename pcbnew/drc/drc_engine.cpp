@@ -22,6 +22,7 @@
 #include <atomic>
 #include <set>
 #include <wx/log.h>
+#include <wx/utils.h>
 #include <reporter.h>
 #include <common.h>
 #include <progress_reporter.h>
@@ -943,10 +944,17 @@ void DRC_ENGINE::RunTests( EDA_UNITS aUnits, bool aReportAllTrackErrors, bool aT
     m_reportAllTrackErrors = aReportAllTrackErrors;
     m_testFootprints = aTestFootprints;
 
+    wxString limitText;
+    long     limit = 0;
+    const bool comparisonLimit = wxGetEnv( wxS( "KEMICAD_DRC_COMPARE_LIMIT" ), &limitText )
+                                 && limitText.ToLong( &limit ) && limit >= 500 && limit <= 50000;
+
     for( int ii = DRCE_FIRST; ii <= DRCE_LAST; ++ii )
     {
         if( m_designSettings->Ignore( ii ) )
             m_errorLimits[ ii ] = 0;
+        else if( comparisonLimit )
+            m_errorLimits[ ii ] = static_cast<int>( limit );
         else if( ii == DRCE_CLEARANCE || ii == DRCE_UNCONNECTED_ITEMS )
             m_errorLimits[ ii ] = EXTENDED_ERROR_LIMIT;
         else

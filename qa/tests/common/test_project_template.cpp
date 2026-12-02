@@ -26,7 +26,7 @@
 #include <qa_utils/wx_utils/unit_test_utils.h>
 #include <project_template.h>
 #include <kemi_format_profile.h>
-#include <nlohmann/json.hpp>
+#include <json_common.h>
 #include <map>
 #include <iterator>
 #include <settings/settings_manager.h>

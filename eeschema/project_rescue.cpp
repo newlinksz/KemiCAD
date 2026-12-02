@@ -578,7 +578,19 @@ bool RESCUER::RescueProject( wxWindow* aParent, RESCUER& aRescuer, bool aRunning
         return true;
     }
 
-    aRescuer.OpenRescueLibrary();
+    try
+    {
+        aRescuer.OpenRescueLibrary();
+    }
+    catch( const IO_ERROR& error )
+    {
+        if( aParent )
+            DisplayErrorMessage( aParent, _( "Failed to open rescue library." ), error.What() );
+        else
+            wxLogError( wxS( "%s" ), error.What() );
+
+        return false;
+    }
 
     if( !aRescuer.DoRescues() || !aRescuer.WriteRescueLibrary( aParent ) )
     {
@@ -726,6 +738,18 @@ void SYMBOL_LIB_TABLE_RESCUER::OpenRescueLibrary()
     if( std::optional<const LIBRARY_TABLE_ROW*> optRow =
             manager.GetRow( LIBRARY_TABLE_TYPE::SYMBOL, fn.GetName() ) )
     {
+        // GetSymbols only returns loaded entries.  Never replace an existing rescue library
+        // with a partial library when it was not preloaded or cannot be read.
+        std::optional<LIB_STATUS> status = adapter->LoadOne( fn.GetName() );
+
+        if( !status || status->load_status != LOAD_STATUS::LOADED )
+        {
+            if( status && status->error )
+                THROW_IO_ERROR( status->error->message );
+
+            THROW_IO_ERROR( _( "Failed to load the existing rescue library." ) );
+        }
+
         for( LIB_SYMBOL* symbol : adapter->GetSymbols( fn.GetName() ) )
             m_rescueLibSymbols.emplace_back( std::make_unique<LIB_SYMBOL>( *symbol ) );
     }

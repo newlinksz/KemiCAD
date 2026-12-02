@@ -144,7 +144,7 @@ BOOST_AUTO_TEST_CASE( DeletePageKeepsOtherPageContentOnDisk )
     BOOST_CHECK_EQUAL( page1Screen->Items().size(), size_t( 2 ) );
 
     wxString    tmpName = wxFileName::CreateTempFileName( wxT( "issue24870" ) );
-    std::string path = ( tmpName + wxT( ".kicad_sch" ) ).ToStdString();
+    std::string path = ( tmpName + wxT( ".kemi_sch" ) ).ToStdString();
 
     KI_TEST::DumpSchematicToFile( *m_schematic, *m_page1, path );
 

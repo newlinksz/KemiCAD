@@ -425,6 +425,7 @@ set( PCBNEW_CLASS_SRCS
     autorouter/ar_autoplacer.cpp
     autorouter/ar_matrix.cpp
     autorouter/autoplace_tool.cpp
+    autorouter/autoroute_tool.cpp
 
     array_pad_number_provider.cpp
     board_loader.cpp

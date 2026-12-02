@@ -218,7 +218,10 @@ BOOST_AUTO_TEST_CASE( OfficialJobsetSaveAsRejectsExistingTargetsAndKeepsIdentity
         BOOST_CHECK_EQUAL( KI_TEST::LoadStringData( source ), before );
     }
 
-    BOOST_CHECK( !edited.SaveAs( directory.ChildPathStr( wxS( "missing/copy.kemi_jobset" ) ) ) );
+    const wxString blockedParent = directory.ChildPathStr( wxS( "blocked-parent" ) );
+    writeDocument( blockedParent, "not a directory" );
+    BOOST_CHECK( !edited.SaveAs( wxFileName( blockedParent, wxS( "copy.kemi_jobset" ) ).GetFullPath() ) );
+    BOOST_CHECK_EQUAL( KI_TEST::LoadStringData( blockedParent ), "not a directory" );
     BOOST_CHECK( edited.GetDirty() );
     BOOST_CHECK_EQUAL( edited.GetFullFilename(), source );
     BOOST_CHECK_EQUAL( KI_TEST::LoadStringData( source ), before );
@@ -446,8 +449,9 @@ BOOST_AUTO_TEST_CASE( NumericOverflowRejectsBothLoadersAndRecoversAfterValidRelo
                 BOOST_CHECK( restored->GetLoadError().IsEmpty() );
                 BOOST_CHECK( !restored->IsReadOnly() );
                 checkPayload( *restored );
-                const wxString recovered = path( doc, FLAVOR::KEMI,
-                        raw ? wxS( "recovered_raw" ) : wxS( "recovered_file" ) );
+                wxString recoveredName = raw ? wxS( "recovered_raw" ) : wxS( "recovered_file" );
+                recoveredName += flavor == FLAVOR::LEGACY ? wxS( "_legacy" ) : wxS( "_native" );
+                const wxString recovered = path( doc, FLAVOR::KEMI, recoveredName );
                 BOOST_REQUIRE( restored->SaveCopyToFile( recovered ) );
 
                 auto reloaded = settings( doc, recovered );

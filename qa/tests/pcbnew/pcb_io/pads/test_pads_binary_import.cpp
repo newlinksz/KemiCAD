@@ -1249,18 +1249,19 @@ BOOST_AUTO_TEST_CASE( ZoneCountExact_MC4_PLUS_CSHAPE )
     // lines than there are real pours, most filtered downstream but not audited closely enough
     // to reconstruct a reliable total), so its zone count is not a trustworthy oracle for this
     // comparison. Two shapes are on copper layer 4; the other thirteen retain their serialized
-    // documentation layers as filled graphics. 36 = 2 copper shapes + 9 keepouts + 25 pours.
+    // documentation layers as filled graphics. Fixed copper is also a connected graphic:
+    // the 34 zones are 9 keepouts + 25 pours, and all 15 fixed shapes remain graphics.
     auto bin = LoadBinary( PADS_BINARY_BOARDS[1] );
 
     BOOST_REQUIRE( bin );
-    BOOST_CHECK_EQUAL( bin->Zones().size(), 36 );
+    BOOST_CHECK_EQUAL( bin->Zones().size(), 34 );
     BOOST_CHECK_EQUAL( std::count_if( bin->Drawings().begin(), bin->Drawings().end(),
                                       []( const BOARD_ITEM* aItem )
                                       {
                                           const PCB_SHAPE* shape = dynamic_cast<const PCB_SHAPE*>( aItem );
                                           return shape && shape->GetShape() == SHAPE_T::POLY && shape->IsSolidFill();
                                       } ),
-                       13 );
+                       15 );
 }
 
 
@@ -1268,18 +1269,72 @@ BOOST_AUTO_TEST_CASE( ZoneCountExact_Ems4_Rev2 )
 {
     // See ZoneCountExact_MC4_PLUS_CSHAPE for why asc->Zones() is not used as the reference.
     // The binary importer recovers all 39 real COPPER owners. Four are on copper layers; the
-    // other 35 retain their silkscreen/paste/custom layers as filled graphics.
+    // other 35 retain their silkscreen/paste/custom layers as filled graphics. The four copper
+    // shapes remain connected graphics too, rather than becoming refillable zones.
     auto bin = LoadBinary( PADS_BINARY_BOARDS[3] );
 
     BOOST_REQUIRE( bin );
-    BOOST_CHECK_EQUAL( bin->Zones().size(), 32 );
+    BOOST_CHECK_EQUAL( bin->Zones().size(), 28 );
     BOOST_CHECK_EQUAL( std::count_if( bin->Drawings().begin(), bin->Drawings().end(),
                                       []( const BOARD_ITEM* aItem )
                                       {
                                           const PCB_SHAPE* shape = dynamic_cast<const PCB_SHAPE*>( aItem );
                                           return shape && shape->GetShape() == SHAPE_T::POLY && shape->IsSolidFill();
                                       } ),
-                       35 );
+                       39 );
+}
+
+
+BOOST_AUTO_TEST_CASE( FixedCopperRetainsSourceNetAndDoesNotBecomePour )
+{
+    for( size_t boardIndex : { 1U, 3U } )
+    {
+        const auto& info = PADS_BINARY_BOARDS[boardIndex];
+        PADS_IO::BINARY_PARSER binary;
+        PADS_IO::PARSER ascii;
+        binary.Parse( GetBinaryPath( info ) );
+        ascii.Parse( GetAscPath( info ) );
+
+        std::map<std::string, std::string> sourceNets;
+
+        for( const auto& copper : ascii.GetCopperShapes() )
+            sourceNets[copper.name] = copper.net_name;
+
+        auto board = LoadBinary( info );
+        BOOST_REQUIRE( board );
+
+        for( const auto& copper : binary.GetCopperShapes() )
+        {
+            auto expected = sourceNets.find( copper.name );
+            BOOST_REQUIRE_MESSAGE( expected != sourceNets.end(), copper.name );
+            BOOST_CHECK_EQUAL( copper.net_name, expected->second );
+        }
+
+        size_t copperGraphics = 0;
+        std::multiset<std::string> expectedGraphicNets;
+        std::multiset<std::string> actualGraphicNets;
+
+        for( const auto& copper : binary.GetCopperShapes() )
+        {
+            if( copper.layer > 0 && copper.layer <= board->GetCopperLayerCount() )
+                expectedGraphicNets.insert( PADS_COMMON::ConvertInvertedNetName( copper.net_name ).ToStdString() );
+        }
+
+        for( BOARD_ITEM* item : board->Drawings() )
+        {
+            PCB_SHAPE* shape = dynamic_cast<PCB_SHAPE*>( item );
+
+            if( shape && IsCopperLayer( shape->GetLayer() ) && shape->GetShape() == SHAPE_T::POLY
+                && shape->IsSolidFill() )
+            {
+                ++copperGraphics;
+                actualGraphicNets.insert( shape->GetNetname().ToStdString() );
+            }
+        }
+
+        BOOST_CHECK_EQUAL( copperGraphics, boardIndex == 1 ? 2 : 4 );
+        BOOST_CHECK( actualGraphicNets == expectedGraphicNets );
+    }
 }
 
 
@@ -2997,6 +3052,112 @@ BOOST_AUTO_TEST_CASE( ViaSpanSurvivesOnlyWhenTypeSetFirst )
 
     BOOST_CHECK_EQUAL( static_cast<int>( spanFirst.TopLayer() ), static_cast<int>( F_Cu ) );
     BOOST_CHECK_EQUAL( static_cast<int>( spanFirst.BottomLayer() ), static_cast<int>( B_Cu ) );
+}
+
+
+/**
+ * Verify PADS_PCB_CONVERTER::FindPromotedLevel0OutlineIndex in BASIC units (used by the
+ * binary importer): promotes a unique closed level-0 polygon enclosing parts even when a
+ * VOIDOUT plane cutout extends past the board edge, ignores tiny internal level-0 cutouts/
+ * circles, and refuses when BOARD outlines exist or when candidates are ambiguous/non-enclosing.
+ */
+BOOST_AUTO_TEST_CASE( BinaryConverterLevel0OutlineGate )
+{
+    BOARD              board;
+    PADS_PCB_CONVERTER converter( &board, nullptr );
+    converter.UnitConverter().SetBasicUnitsMode( true );
+    converter.SetScaleFactor( PADS_UNIT_CONVERTER::BASIC_TO_NM );
+
+    const double mm = 1500000.0; // 1 mm in PADS BASIC units
+
+    auto makeRect = [&]( const std::string& aName, int aLayer, double x0, double y0, double x1, double y1 )
+    {
+        PADS_IO::GRAPHIC_LINE g;
+        g.name = aName;
+        g.layer = aLayer;
+        g.width = 0.15 * mm;
+        g.closed = true;
+        g.points = { { x0, y0 }, { x1, y0 }, { x1, y1 }, { x0, y1 }, { x0, y0 } };
+        return g;
+    };
+
+    PADS_IO::GRAPHIC_LINE circle;
+    circle.name = "DRW_HOLE";
+    circle.layer = 0;
+    circle.closed = true;
+    PADS_IO::ARC_POINT cpt{ 10.0 * mm, 10.0 * mm };
+    cpt.is_arc = true;
+    cpt.arc.cx = 9.75 * mm;
+    cpt.arc.cy = 10.0 * mm;
+    cpt.arc.radius = 0.25 * mm;
+    cpt.arc.delta_angle = 360.0;
+    circle.points = { cpt };
+
+    PADS_IO::PART p1, p2;
+    p1.name = "U1";
+    p1.location = { 20.0 * mm, 30.0 * mm };
+    p2.name = "J1";
+    p2.location = { 99.5 * mm, 50.0 * mm };
+
+    // Oversize VOIDOUT plane cutout extending outside the board edge (must NOT block promotion)
+    PADS_IO::POUR voidPour;
+    voidPour.layer = 2;
+    voidPour.style = PADS_IO::POUR_STYLE::VOIDOUT;
+    voidPour.points = { { -20.0 * mm, -20.0 * mm }, { 140.0 * mm, -20.0 * mm }, { 140.0 * mm, 140.0 * mm } };
+
+    std::vector<PADS_IO::GRAPHIC_LINE> lines = {
+        circle,
+        makeRect( "DRW_TINY_SLOT", 0, 15.0 * mm, 15.0 * mm, 16.6 * mm, 19.2 * mm ),
+        makeRect( "DRW_MAIN_OUTLINE", 0, 0.0, 0.0, 100.0 * mm, 80.0 * mm ),
+    };
+
+    std::optional<size_t> promoted = converter.FindPromotedLevel0OutlineIndex(
+            {}, lines, { p1, p2 }, {}, { voidPour }, {} );
+    BOOST_REQUIRE( promoted.has_value() );
+    BOOST_CHECK_EQUAL( *promoted, 2u );
+
+    // Non-empty BOARD outlines -> never promote via fallback
+    PADS_IO::POLYLINE realBoard{ 0, 0.15 * mm, true, lines[2].points };
+    BOOST_CHECK( !converter.FindPromotedLevel0OutlineIndex(
+            { realBoard }, lines, { p1, p2 }, {}, { voidPour }, {} ).has_value() );
+
+    // Second enclosing frame -> ambiguous, refuses to guess
+    std::vector<PADS_IO::GRAPHIC_LINE> ambig = lines;
+    ambig.push_back( makeRect( "DRW_OUTER_FRAME", 0, -10.0 * mm, -10.0 * mm, 120.0 * mm, 100.0 * mm ) );
+    BOOST_CHECK( !converter.FindPromotedLevel0OutlineIndex(
+            {}, ambig, { p1, p2 }, {}, { voidPour }, {} ).has_value() );
+
+    // Oversize SOLID pour template + 11/12 parts inside (1 leftover fiducial outside) -> promoted,
+    // unless a sibling panel outline sits outside the candidate's bounds.
+    PADS_IO::POUR solidPour;
+    solidPour.layer = 2;
+    solidPour.style = PADS_IO::POUR_STYLE::SOLID;
+    solidPour.points = { { -15.0 * mm, -15.0 * mm }, { 120.0 * mm, -15.0 * mm }, { 120.0 * mm, 120.0 * mm } };
+
+    std::vector<PADS_IO::PART> twelveParts;
+
+    for( int i = 0; i < 11; ++i )
+    {
+        PADS_IO::PART part;
+        part.name = "R" + std::to_string( i + 1 );
+        part.location = { ( 10.0 + i * 5.0 ) * mm, 25.0 * mm };
+        twelveParts.push_back( part );
+    }
+
+    PADS_IO::PART outlierFiducial;
+    outlierFiducial.name = "H_OUT";
+    outlierFiducial.location = { -30.0 * mm, 25.0 * mm };
+    twelveParts.push_back( outlierFiducial );
+
+    std::optional<size_t> promotedWithOutlier = converter.FindPromotedLevel0OutlineIndex(
+            {}, lines, twelveParts, {}, { solidPour }, {} );
+    BOOST_REQUIRE( promotedWithOutlier.has_value() );
+    BOOST_CHECK_EQUAL( *promotedWithOutlier, 2u );
+
+    std::vector<PADS_IO::GRAPHIC_LINE> siblingPanel = lines;
+    siblingPanel.push_back( makeRect( "DRW_PANEL_COPY2", 0, 110.0 * mm, 0.0, 210.0 * mm, 80.0 * mm ) );
+    BOOST_CHECK( !converter.FindPromotedLevel0OutlineIndex(
+            {}, siblingPanel, twelveParts, {}, { solidPour }, {} ).has_value() );
 }
 
 

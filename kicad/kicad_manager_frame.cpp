@@ -193,36 +193,20 @@ KICAD_MANAGER_FRAME::KICAD_MANAGER_FRAME( wxWindow* parent, const wxString& titl
     Pgm().RegisterLibraryLoadStatusBar( (KISTATUSBAR*) GetStatusBar() );
     GetStatusBar()->SetFont( KIUI::GetStatusFont( this ) );
 
-    // Give an icon
+    // Use the KemiCAD brand even when the upstream version is a nightly build.
     wxIcon icon;
     wxIconBundle icon_bundle;
 
-    if( IsNightlyVersion())
-    {
-        icon.CopyFromBitmap( KiBitmap( BITMAPS::icon_kicad_nightly, 48 ) );
-        icon_bundle.AddIcon( icon );
-        icon.CopyFromBitmap( KiBitmap( BITMAPS::icon_kicad_nightly, 128 ) );
-        icon_bundle.AddIcon( icon );
-        icon.CopyFromBitmap( KiBitmap( BITMAPS::icon_kicad_nightly, 256 ) );
-        icon_bundle.AddIcon( icon );
-        icon.CopyFromBitmap( KiBitmap( BITMAPS::icon_kicad_nightly_32 ) );
-        icon_bundle.AddIcon( icon );
-        icon.CopyFromBitmap( KiBitmap( BITMAPS::icon_kicad_nightly_16 ) );
-        icon_bundle.AddIcon( icon );
-    }
-    else
-    {
-        icon.CopyFromBitmap( KiBitmap( BITMAPS::icon_kicad, 48 ) );
-        icon_bundle.AddIcon( icon );
-        icon.CopyFromBitmap( KiBitmap( BITMAPS::icon_kicad, 128 ) );
-        icon_bundle.AddIcon( icon );
-        icon.CopyFromBitmap( KiBitmap( BITMAPS::icon_kicad, 256 ) );
-        icon_bundle.AddIcon( icon );
-        icon.CopyFromBitmap( KiBitmap( BITMAPS::icon_kicad_32 ) );
-        icon_bundle.AddIcon( icon );
-        icon.CopyFromBitmap( KiBitmap( BITMAPS::icon_kicad_16 ) );
-        icon_bundle.AddIcon( icon );
-    }
+    icon.CopyFromBitmap( KiBitmap( BITMAPS::icon_kicad, 48 ) );
+    icon_bundle.AddIcon( icon );
+    icon.CopyFromBitmap( KiBitmap( BITMAPS::icon_kicad, 128 ) );
+    icon_bundle.AddIcon( icon );
+    icon.CopyFromBitmap( KiBitmap( BITMAPS::icon_kicad, 256 ) );
+    icon_bundle.AddIcon( icon );
+    icon.CopyFromBitmap( KiBitmap( BITMAPS::icon_kicad_32 ) );
+    icon_bundle.AddIcon( icon );
+    icon.CopyFromBitmap( KiBitmap( BITMAPS::icon_kicad_16 ) );
+    icon_bundle.AddIcon( icon );
 
     SetIcons( icon_bundle );
 

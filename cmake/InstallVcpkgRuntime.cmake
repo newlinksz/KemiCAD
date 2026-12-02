@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Shenzhen Newlink Software Co., Ltd.
+#
 # Install only release vcpkg runtime DLLs alongside the Windows executables.
 option( KEMI_INSTALL_VCPKG_RUNTIME "Install release vcpkg runtime DLLs" ON )
 

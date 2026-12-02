@@ -742,7 +742,7 @@ bool SETTINGS_MANAGER::GetPreviousVersionPaths( std::vector<wxString>* aPaths )
     base_paths.emplace_back( wxFileName( PATHS::CalculateUserSettingsPath( false ), wxS( "" ) ) );
 
     // If the env override is set, also check the default paths
-    if( wxGetEnv( wxT( "KICAD_CONFIG_HOME" ), nullptr ) )
+    if( wxGetEnv( wxT( "KEMICAD_CONFIG_HOME" ), nullptr ) )
         base_paths.emplace_back( wxFileName( PATHS::CalculateUserSettingsPath( false, false ),
                                              wxS( "" ) ) );
 

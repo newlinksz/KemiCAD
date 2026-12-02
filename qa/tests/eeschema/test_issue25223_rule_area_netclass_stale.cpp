@@ -96,9 +96,9 @@ public:
         return wxFileName( m_tempDir.GetPath(), wxS( "proj" ), aExt );
     }
 
-    nlohmann::json ReadNetclassAssignments() const
+    nlohmann::json ReadNetclassAssignments( bool aNative = false ) const
     {
-        wxFileName    path = ProjFile( FILEEXT::ProjectFileExtension );
+        wxFileName    path = ProjFile( aNative ? "kemi_pro" : FILEEXT::ProjectFileExtension );
         std::ifstream in( path.GetFullPath().fn_str(), std::ios::binary );
 
         BOOST_REQUIRE( in );
@@ -131,18 +131,22 @@ BOOST_AUTO_TEST_CASE( SavedProjectDropsStaleAssignment )
     BOOST_REQUIRE( !netSettings.HasNetclassLabelAssignment( TP1_NET ) );
     BOOST_REQUIRE( netSettings.HasNetclassLabelAssignment( TP2_NET ) );
 
-    SettingsManager().SaveProject();
+    const wxString nativeProject = ProjFile( "kemi_pro" ).GetFullPath();
+    BOOST_REQUIRE( m_schematic->Project().GetProjectFile().SaveCopyToFile( nativeProject ) );
+    BOOST_REQUIRE( SettingsManager().LoadProject( nativeProject ) );
+    m_schematic->SetProject( &SettingsManager().Prj() );
 
-    nlohmann::json assignments = ReadNetclassAssignments();
+    nlohmann::json assignments = ReadNetclassAssignments( true );
 
     BOOST_CHECK( !assignments.contains( TP1_NET ) );
     BOOST_CHECK( assignments.contains( TP2_NET ) );
 
     // Remove the assignment should now clear the existence
-    netSettings.ClearNetclassLabelAssignments();
-    SettingsManager().SaveProject();
+    NET_SETTINGS& nativeSettings = *m_schematic->Project().GetProjectFile().m_NetSettings;
+    nativeSettings.ClearNetclassLabelAssignments();
+    BOOST_REQUIRE( SettingsManager().SaveProject() );
 
-    assignments = ReadNetclassAssignments();
+    assignments = ReadNetclassAssignments( true );
 
     BOOST_CHECK( assignments.is_object() );
     BOOST_CHECK( assignments.empty() );

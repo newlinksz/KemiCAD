@@ -142,6 +142,7 @@
 #include <tools/graphic_edit_tool.h>
 #include <router/router_tool.h>
 #include <autorouter/autoplace_tool.h>
+#include <autorouter/autoroute_tool.h>
 #include <netlist_reader/netlist_reader.h>
 #include <dialog_drc.h>     // for DIALOG_DRC_WINDOW_NAME definition
 #include <ratsnest/ratsnest_view_item.h>
@@ -1143,6 +1144,7 @@ void PCB_EDIT_FRAME::setupTools()
     m_toolManager->RegisterTool( new ARRAY_TOOL );
     m_toolManager->RegisterTool( new ZONE_FILLER_TOOL );
     m_toolManager->RegisterTool( new AUTOPLACE_TOOL );
+    m_toolManager->RegisterTool( new AUTOROUTE_TOOL );
     m_toolManager->RegisterTool( new DRC_TOOL );
     m_toolManager->RegisterTool( new PCB_VIEWER_TOOLS );
     m_toolManager->RegisterTool( new CONVERT_TOOL );

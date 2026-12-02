@@ -203,7 +203,8 @@ BOOST_AUTO_TEST_CASE( HierarchyAutosaveReopensModifiedChildrenAfterTargetRemappi
             SCH_SHEET* loaded = io.LoadSchematicFile( recoveredRoot, &reopened );
             BOOST_REQUIRE( loaded );
             reopened.SetTopLevelSheets( { loaded } );
-            SCH_SCREENS screens( reopened.Root() );
+            BOOST_REQUIRE_EQUAL( reopened.GetTopLevelSheets().size(), 1U );
+            SCH_SCREENS screens( *reopened.GetTopLevelSheet() );
             BOOST_REQUIRE_EQUAL( screens.GetCount(), 2U );
             bool found = false;
 

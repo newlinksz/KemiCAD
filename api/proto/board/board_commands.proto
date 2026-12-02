@@ -688,3 +688,21 @@ message InteractiveMoveItems
 
   repeated kiapi.common.types.KIID items = 2;
 }
+
+// KemiCAD: run the external auto-router on a Specctra DSN file.
+// Errors: AS_BAD_REQUEST with an argument or execution error description.
+message RunAutoroute
+{
+  string dsn_path = 1;              // input Specctra DSN
+  string ses_path = 2;              // output Specctra session
+  string java_path = 3;             // Java runtime used to run the router
+  string router_jar_path = 4;       // freerouting*.jar
+  repeated string extra_args = 5;   // passed to the router after -de/-do
+  uint32 timeout_seconds = 6;       // 0 = no timeout
+}
+
+message RunAutorouteResponse
+{
+  int32 exit_code = 1;
+  bool ses_written = 2;
+}

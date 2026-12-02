@@ -77,13 +77,25 @@ struct FIXTURE
         // The project is saved and reloaded repeatedly, so work on copies rather than the
         // checked-in data.
         wxString srcDir = wxString::FromUTF8( KI_TEST::GetPcbnewTestDataDir() ) + wxS( "issue25065/" );
-        wxString sep = wxFileName::GetPathSeparator();
+        const wxString sourceDir = m_dir.CreateChildDirStr( wxS( "source" ) );
+        const wxString nativeDir = m_dir.CreateChildDirStr( wxS( "native" ) );
+        const wxString sourceBoard = wxFileName( sourceDir, wxS( "issue25065.kicad_pcb" ) ).GetFullPath();
+        const wxString sourceProject = wxFileName( sourceDir, wxS( "issue25065.kicad_pro" ) ).GetFullPath();
+        m_boardPath = wxFileName( nativeDir, wxS( "issue25065.kemi_pcb" ) ).GetFullPath();
+        m_projectPath = wxFileName( nativeDir, wxS( "issue25065.kemi_pro" ) ).GetFullPath();
 
-        m_boardPath = m_dir.PathStr() + sep + wxS( "issue25065.kicad_pcb" );
-        m_projectPath = m_dir.PathStr() + sep + wxS( "issue25065.kicad_pro" );
+        BOOST_REQUIRE( wxCopyFile( srcDir + wxS( "issue25065.kicad_pcb" ), sourceBoard ) );
+        BOOST_REQUIRE( wxCopyFile( srcDir + wxS( "issue25065.kicad_pro" ), sourceProject ) );
 
-        BOOST_REQUIRE( wxCopyFile( srcDir + wxS( "issue25065.kicad_pcb" ), m_boardPath ) );
-        BOOST_REQUIRE( wxCopyFile( srcDir + wxS( "issue25065.kicad_pro" ), m_projectPath ) );
+        // Import once, then exercise persistence on the editable native project.
+        BOOST_REQUIRE( m_manager.LoadProject( sourceProject ) );
+        auto importedBoard = KI_TEST::ReadBoardFromFileOrStream( sourceBoard.ToStdString() );
+        BOOST_REQUIRE( importedBoard );
+        importedBoard->SetProject( &m_manager.Prj() );
+        KI_TEST::DumpBoardToFile( *importedBoard, m_boardPath.ToStdString() );
+        BOOST_REQUIRE( m_manager.Prj().GetProjectFile().SaveCopyToFile( m_projectPath ) );
+        importedBoard->ClearProject();
+        BOOST_REQUIRE( m_manager.UnloadProject( &m_manager.Prj(), false ) );
     }
 
     ~FIXTURE()

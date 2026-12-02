@@ -24,6 +24,8 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <functional>
+#include <optional>
 #include <set>
 #include <string>
 

@@ -128,6 +128,7 @@ namespace DRW_ITEM
 
     enum FIELD : size_t
     {
+        NET_INDEX = 4,
         PIECE_START = 8,
         VERTEX_START = 12,
         ARC_START = 16,
@@ -389,6 +390,10 @@ void BINARY_PARSER::parsePartPlacements()
         {
             m_partTypeIndex[m_parts.size()] = nextRecord.U32( 4 );
             m_partDecalAlternate[m_parts.size()] = nextRecord.U8( 17 );
+            // @+8 is the placement's own decal-name-table index; it also names part-local decal
+            // copies (e.g. HOLE5-2.7CAAAA, the ASCII "PARTTYPE@DECAL" form) that the parttype's
+            // decal list does not carry. Checked against PADS ASCII on two boards (920/920 parts).
+            m_partDecalDirect[m_parts.size()] = nextRecord.U32( 8 );
         }
 
         if( section->stride == 112 )
@@ -2971,6 +2976,14 @@ void BINARY_PARSER::parseCopperShapes()
         copper.name = name;
         copper.filled = true;
 
+        // The net ordinal is part of the same lagged owner header as its piece cursors.
+        // Reading the name-bearing record instead assigns the previous drawing's net.
+        uint32_t netIndex = ringU32( *sec10, DRW_ITEM::ROTATION, ownerStride,
+                                    ( run.ownerIndex + 1 ) % sec10->count, DRW_ITEM::NET_INDEX );
+
+        if( auto netIt = m_sec23IndexToNet.find( netIndex ); netIt != m_sec23IndexToNet.end() )
+            copper.net_name = netIt->second;
+
         size_t   pieceRotation = sec11->totalBytes - ( pieceStride - 8 );
         uint32_t levelIndex = ( sec11Index + 1 ) % sec11->count;
         uint8_t  level = ringU8( *sec11, pieceRotation, pieceStride, levelIndex, 1 );
@@ -3265,6 +3278,29 @@ void BINARY_PARSER::parseBoardOutlineDirect()
                     static_cast<double>( ringI32( *pieces, pieceRotation, pieceStride, pieceIndex, pieceStride - 8 ) );
             outline.closed = decoded.size() >= 3 && decoded.front().x == decoded.back().x
                              && decoded.front().y == decoded.back().y;
+
+            // Like the level byte, the shape flag belongs to the previous piece in the ring.
+            // A BOARD BRDCIR (0x09) stores two diameter endpoints and no arc ordinal.
+            const uint8_t pieceType =
+                    ringU8( *pieces, pieceRotation, pieceStride, ( pieceIndex + 1 ) % pieces->count, 0 );
+
+            if( pieceType == 0x09 && decoded.size() == 2 )
+            {
+                const double x0 = static_cast<double>( decoded[0].x ) + originX;
+                const double y0 = static_cast<double>( decoded[0].y ) + originY;
+                const double x1 = static_cast<double>( decoded[1].x ) + originX;
+                const double y1 = static_cast<double>( decoded[1].y ) + originY;
+                ARC          circle{};
+                circle.cx = ( x0 + x1 ) / 2.0;
+                circle.cy = ( y0 + y1 ) / 2.0;
+                circle.radius = std::hypot( x1 - x0, y1 - y0 ) / 2.0;
+                circle.delta_angle = 360.0;
+                outline.closed = true;
+                outline.points.emplace_back( x0, y0, circle );
+                outline.points.emplace_back( x1, y1 );
+                m_boardOutlines.push_back( std::move( outline ) );
+                continue;
+            }
 
             for( size_t index = 0; index < decoded.size(); ++index )
             {
@@ -3641,6 +3677,7 @@ void BINARY_PARSER::parseCopperPours()
     //   +12  i32 section-23 net record index, -1 when the pour has no net
     //   +24  i32 raw XLOC -- each pour owns its own anchor, not a shared board anchor
     //   +28  i32 raw YLOC
+    //   +69  u8 fill priority (smaller values fill first in PADS)
     //   +70  char name[16]
     //
     // Piece record (16 bytes), addressed by the owner's piece index:
@@ -3666,6 +3703,7 @@ void BINARY_PARSER::parseCopperPours()
         uint32_t    pieceCount = 0;
         int32_t     rawX = 0;
         int32_t     rawY = 0;
+        int         priority = 0;
         std::string name;
         std::string netName;
     };
@@ -3698,6 +3736,7 @@ void BINARY_PARSER::parseCopperPours()
         owner.rawX = m_cursor.I32At( offset + 24 );
         owner.rawY = m_cursor.I32At( offset + 28 );
         owner.pieceCount = m_cursor.U32At( offset + 64 );
+        owner.priority = m_cursor.U8At( offset + 69 );
         owner.name = std::move( name );
 
         if( auto netIt = m_sec23IndexToNet.find( m_cursor.U32At( offset + 12 ) ); netIt != m_sec23IndexToNet.end() )
@@ -3732,6 +3771,7 @@ void BINARY_PARSER::parseCopperPours()
             POUR pour;
             pour.owner_pour = owner.name;
             pour.net_name = owner.netName;
+            pour.priority = owner.priority;
             pour.width = static_cast<double>( width );
             pour.layer = static_cast<int>( layer );
 
@@ -3951,6 +3991,14 @@ void BINARY_PARSER::linkPartsToDecals()
 
         if( alternate < decalIndices.size() )
             decalIndex = decalIndices[alternate];
+
+        auto directIt = m_partDecalDirect.find( partIdx );
+
+        if( directIt != m_partDecalDirect.end() && directIt->second < m_decalNameTable.size()
+            && m_decals.count( m_decalNameTable[directIt->second] ) )
+        {
+            decalIndex = static_cast<int32_t>( directIt->second );
+        }
 
         if( decalIndex < 0 || static_cast<size_t>( decalIndex ) >= m_decalNameTable.size() )
             continue;

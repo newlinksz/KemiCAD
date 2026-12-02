@@ -35,6 +35,8 @@ add_executable( qa_api
 
 add_dependencies( qa_api
     pcbnew
+    eeschema
+    cvpcb_kiface
     kemicad-cli
     )
 

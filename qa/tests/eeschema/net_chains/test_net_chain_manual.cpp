@@ -354,7 +354,7 @@ BOOST_FIXTURE_TEST_CASE( NetChain_ManualForceCreate_SurvivesSaveReload, NETCHAIN
     wxString tmpDir = wxFileName::CreateTempFileName( wxT( "kicad_qa_netchain_" ) );
     wxRemoveFile( tmpDir );
     wxMkdir( tmpDir );
-    wxString tmpFile = tmpDir + wxFileName::GetPathSeparator() + wxT( "out.kicad_sch" );
+    wxString tmpFile = tmpDir + wxFileName::GetPathSeparator() + wxT( "out.kemi_sch" );
 
     SCH_SHEET* root = m_schematic->GetTopLevelSheet( 0 );
     BOOST_REQUIRE( root );

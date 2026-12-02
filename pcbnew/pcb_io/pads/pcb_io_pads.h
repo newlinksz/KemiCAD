@@ -25,6 +25,7 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -103,6 +104,7 @@ private:
     std::unique_ptr<PADS_PCB_CONVERTER>         m_converter;
     std::map<std::string, std::string>          m_pinToNetMap;
     std::map<std::string, std::string>          m_partToBlockMap;
+    std::optional<size_t>                       m_promotedLevel0OutlineIdx;
     int                                         m_testPointIndex = 1;
     int                                         m_minObjectSize = 1000;
 };

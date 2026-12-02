@@ -50,7 +50,7 @@ target_compile_definitions( qa_diff_merge PRIVATE
     QA_KICAD_CLI_PATH="$<TARGET_FILE:kemicad-cli>"
 )
 
-add_dependencies( qa_diff_merge kemicad-cli )
+add_dependencies( qa_diff_merge kemicad-cli eeschema pcbnew )
 
 target_link_libraries( qa_diff_merge
     common

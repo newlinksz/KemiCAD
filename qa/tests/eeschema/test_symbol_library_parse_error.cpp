@@ -58,11 +58,11 @@ public:
         }
     }
 
-    wxString GetTempLibraryPath()
+    wxString GetTempLibraryPath( const wxString& aExtension = wxS( "kicad_sym" ) )
     {
         wxString tempDir = wxStandardPaths::Get().GetTempDir();
         wxString fileName = tempDir + wxFileName::GetPathSeparator()
-                            + wxString::Format( "test_lib_%d.kicad_sym", rand() );
+                            + wxString::Format( "test_lib_%d.%s", rand(), aExtension );
         m_tempFiles.push_back( fileName );
         return fileName;
     }
@@ -343,8 +343,13 @@ BOOST_AUTO_TEST_CASE( CacheTracksParseErrorState )
                          "HasParseError() should return false after successful load" );
 
     // Verify that a valid library can be saved
+    const wxString nativePath = GetTempLibraryPath( wxS( "kemi_sym" ) );
+    validCache.SetFileName( nativePath );
     validCache.SetModified( true );
     BOOST_CHECK_NO_THROW( validCache.Save() );
+    SCH_IO_KICAD_SEXPR_LIB_CACHE reopened( nativePath );
+    BOOST_REQUIRE_NO_THROW( reopened.Load() );
+    BOOST_CHECK_EQUAL( reopened.GetSymbolMap().size(), symbolCount );
 }
 
 

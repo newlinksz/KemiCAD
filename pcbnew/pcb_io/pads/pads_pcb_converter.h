@@ -21,6 +21,7 @@
 #define PADS_PCB_CONVERTER_H_
 
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -83,6 +84,30 @@ public:
      * own. Returns false, leaving the origin untouched, if the outlines are degenerate.
      */
     bool SetOriginFromOutlines( const std::vector<PADS_IO::POLYLINE>& aOutlines );
+
+    /**
+     * Identify a unique closed level-0 ("All Layers") 2D graphic line to promote to Edge.Cuts
+     * when the PADS file defines zero BOARD outline records:
+     *   - Returns std::nullopt whenever @p aBoardOutlines is non-empty.
+     *   - Candidate must be on LAYER_PAD_STACK_INNER (0), closed, non-circle (>= 3 distinct
+     *     vertices), and at least 2.0 mm wide and tall.
+     *   - All routed copper/vias (@p aRoutes) and standalone non-cutout @p aCopperShapes must
+     *     lie within the candidate's sampled bounding box (inflated by 2.0 mm), and >= 90% of
+     *     part origins (100% when < 10 parts) must lie inside or within 2.0 mm of the sampled
+     *     polygon (PADS pour templates are excluded because PADS clips floods to the board edge).
+     *     When the board has no parts, copper shapes, or routes, the candidate must be the sole
+     *     closed non-circle level-0 polygon with no other non-circle level-0 lines outside it.
+     *   - Promotes ONLY when exactly one candidate satisfies the gate AND every other closed
+     *     level-0 candidate polygon lies within its bounds (internal cutouts/slots allowed;
+     *     sibling panel boards or rails outside refuse to guess).
+     */
+    std::optional<size_t> FindPromotedLevel0OutlineIndex(
+            const std::vector<PADS_IO::POLYLINE>&     aBoardOutlines,
+            const std::vector<PADS_IO::GRAPHIC_LINE>& aGraphicLines,
+            const std::vector<PADS_IO::PART>&         aParts,
+            const std::vector<PADS_IO::COPPER_SHAPE>& aCopperShapes,
+            const std::vector<PADS_IO::POUR>&         aPours,
+            const std::vector<PADS_IO::ROUTE>&        aRoutes ) const;
 
     int ScaleSize( double aVal ) const;
 

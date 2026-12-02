@@ -534,8 +534,6 @@ static struct IFACE : public KIFACE_BASE, public UNITS_PROVIDER
 
     bool SaveNativeDocument( const wxString& aSource, const wxString& aTarget ) override
     {
-        PROJECT project;
-        SCHEMATIC schematic( &project );
         SCH_IO_KICAD_SEXPR io;
 
         if( KEMI_FORMAT::IsKemiExt( KEMI_FORMAT::DOC::SYMBOL_LIB, wxFileName( aTarget ).GetExt() ) )
@@ -546,6 +544,12 @@ static struct IFACE : public KIFACE_BASE, public UNITS_PROVIDER
             return true;
         }
 
+        // A schematic requires backing project settings even for a transient Git blob.
+        // Passive loading of the unnamed project supplies defaults without changing the
+        // active project or creating project files next to the merge inputs.
+        SETTINGS_MANAGER settings;
+        settings.LoadProject( wxEmptyString, false );
+        SCHEMATIC schematic( &settings.Prj() );
         SCH_SHEET* sheet = io.LoadSchematicFile( aSource, &schematic );
 
         if( !sheet )
